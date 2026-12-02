@@ -12,8 +12,21 @@ PLATE_ROWS = "ABCDEFGHIJKLMNOP"
 PLATE_COLUMNS = range(1, 25)
 
 
+def destination_geometry(plate_size=384):
+    if int(plate_size) == 96:
+        return "ABCDEFGH", range(1, 13)
+    if int(plate_size) == 384:
+        return PLATE_ROWS, PLATE_COLUMNS
+    raise ValueError("Destination plate size must be 96 or 384.")
+
+
+def destination_wells(plate_size=384) -> List[str]:
+    rows, columns = destination_geometry(plate_size)
+    return ["{}{:02d}".format(row, column) for row in rows for column in columns]
+
+
 def all_384_wells() -> List[str]:
-    return ["{}{:02d}".format(row, column) for row in PLATE_ROWS for column in PLATE_COLUMNS]
+    return destination_wells(384)
 
 
 def load_json(path: Path, default: Dict) -> Dict:
@@ -41,17 +54,17 @@ def plate_wells(state: Dict, plate_name: str) -> Dict[str, Dict]:
     return plate.setdefault("wells", {})
 
 
-def next_unused_wells(state: Dict, plate_name: str, count: int) -> List[str]:
+def next_unused_wells(state: Dict, plate_name: str, count: int, plate_size=384) -> List[str]:
     used = plate_wells(state, plate_name)
-    return [well for well in all_384_wells() if well not in used][: max(1, count)]
+    return [well for well in destination_wells(plate_size) if well not in used][: max(1, count)]
 
 
-def unused_wells_from(state: Dict, plate_name: str, start_well: str, count: int) -> List[str]:
+def unused_wells_from(state: Dict, plate_name: str, start_well: str, count: int, plate_size=384) -> List[str]:
     """Return unused wells at or after a user-selected destination starting well."""
-    wells = all_384_wells()
+    wells = destination_wells(plate_size)
     normalized = str(start_well).strip().upper()
     if normalized not in wells:
-        raise ValueError("Destination starting well must be a valid 384-well position (A01–P24).")
+        raise ValueError("Destination starting well must be a valid {}-well position (A01–{}).".format(plate_size, wells[-1]))
     used = plate_wells(state, plate_name)
     if normalized in used:
         raise ValueError(
@@ -116,6 +129,10 @@ def record_transfers(state: Dict, rows: Sequence[Dict[str, object]]) -> None:
     timestamp = datetime.now(timezone.utc).isoformat()
     for row in rows:
         plate_name = str(row["Destination Plate Name"])
+        # A new synthesis explicitly reuses this plate name after deletion.
+        deleted = state.get('deleted_plates', [])
+        if plate_name in deleted:
+            deleted.remove(plate_name)
         well = str(row["Destination Well"]).upper()
         volume_nl = int(row["Transfer Volume"])
         wells = plate_wells(state, plate_name)

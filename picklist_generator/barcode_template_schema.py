@@ -2,7 +2,7 @@
 from image_encoding import BARCODE_SCHEMA_KEYS
 import re
 
-from image_encoding import ROWS, default_barcode_schema, validate_barcode_schema
+from image_encoding import ROWS, default_barcode_schema, validate_barcode_schema, validate_supported_bit_count
 from template_generator import empty_logical_bit_schema, normalize_logical_bit_schema
 
 
@@ -13,8 +13,7 @@ def from_template(payload, current=None):
     model = normalize_logical_bit_schema(raw, 8, 12)
     groups = model['logical_bits']
     count = len(groups)
-    if count not in BARCODE_SCHEMA_KEYS:
-        raise ValueError('RGB needs between 2 and 48 Digital bit groups on an 8-row × 12-column template.')
+    validate_supported_bit_count(count)
     # Named bits remain stable when the editor removes and re-appends an edited
     # group. Unnumbered legacy schemas retain their explicit logical_bits order.
     numbers = []

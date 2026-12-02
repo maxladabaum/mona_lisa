@@ -5,9 +5,9 @@ from PIL import Image
 from barcode_template_schema import from_template, to_template
 from image_encoding import default_barcode_schema, site_name
 
-@pytest.mark.parametrize('count', [6,7,9])
+@pytest.mark.parametrize('count', [6,7,8])
 def test_round_trip_and_coordinates(count):
-    original=default_barcode_schema()
+    original=default_barcode_schema(count)
     original['always_on_sites']=['H07-12','H09-12']
     model=to_template(original,count)
     if count==6:
@@ -25,7 +25,7 @@ def test_invalid_templates():
     bad=deepcopy(model); bad['logical_bits'][0]['label']='other'
     with pytest.raises(ValueError,match='Name every'): from_template(bad)
     bad=deepcopy(model); bad['logical_bits'] = bad['logical_bits'][:1]
-    with pytest.raises(ValueError,match='between 2 and 48'): from_template(bad)
+    with pytest.raises(ValueError,match='4, 5, 6, 7, or 8'): from_template(bad)
 
 def test_visual_edit_apply_and_saved_file(tmp_path,monkeypatch):
     import picklist_app

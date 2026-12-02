@@ -267,6 +267,7 @@ def generate_picklist(
     base_desired_concentration_nm: float = 50.0,
     minimum_transfer_nl: float = 25.0,
     transfer_increment_nl: float = 25.0,
+    replacement_plan: Optional[Dict] = None,
 ) -> List[Dict[str, object]]:
     """Apply replacements and build Echo-format transfer rows."""
     destinations = [_clean(well).upper() for well in destination_wells if _clean(well)]
@@ -281,6 +282,11 @@ def generate_picklist(
     if not valid_transfer(transfer_volume_nl, minimum_transfer_nl, transfer_increment_nl):
         raise ValueError("Base transfer violates the minimum transfer or increment.")
     base_rows, base_plate_name = parse_source1(Path(base_source_path), hinge_type)
+    if replacement_plan is not None:
+        replacement_plan.update(version=1, sites=[], base_transfer_volume_nl=transfer_volume_nl,
+                                transfers_per_source=transfers_per_source,
+                                max_destination_volume_ul=max_destination_volume_ul,
+                                minimum_transfer_nl=minimum_transfer_nl, transfer_increment_nl=transfer_increment_nl)
     selected_replacements: List[Dict[str, object]] = []
     targets: Dict[str, Tuple[Path, str]] = {}
 
@@ -325,6 +331,21 @@ def generate_picklist(
                 )
             targets[target] = (Path(selection.csv_path), row["Name"])
             retained_volumes[target] = original_volume
+            if replacement_plan is not None:
+                original = next((base for base in base_rows if base.get('Replacement Well', base['Well']).upper() == target), None)
+                original_source = ({'Source Plate Name': base_plate_name, 'Source Plate Type': source_plate_type,
+                                    'Source Well': original['Well'].upper(),
+                                    'Sample Comments': 'Tab: Base | {}Sequence: {}'.format(
+                                        'Hinge: {} | '.format('Flexible' if original['Hinge Type'] == 'original' else 'Rigid')
+                                        if original.get('Hinge Type') else '', original['Sequence'])} if original else None)
+                replacement_source = {'Source Plate Name': plate_name, 'Source Plate Type': source_plate_type,
+                                      'Source Well': row['Well'].upper(),
+                                      'Sample Comments': ('Tab: {} | Panel: {} | Staple: {} | Sequence: {}'.format(
+                                          selection.replacement_tab, (selection.panel_names or {}).get(row['Name'], ''), row['Name'], row['Sequence'])
+                                          if selection.replacement_tab else row['Sequence'])}
+                replacement_plan['sites'].append(dict(name=row['Name'], fraction=fraction, editable=True,
+                    original=original_source, replacement=replacement_source,
+                    original_full_volume_nl=total_volume, replacement_full_volume_nl=total_volume * concentration_ratio))
             if original_volume and not any(base.get("Replacement Well", base["Well"]).upper() == target for base in base_rows):
                 raise ValueError("Original staple not found for replacement target {}.".format(target))
             if not replacement_volume:
@@ -369,6 +390,11 @@ def generate_picklist(
                 }
             )
 
+    return assign_transfer_destinations(transfers, destinations, destination_plate_name, max_destination_volume_ul)
+
+
+def assign_transfer_destinations(transfers, destinations, destination_plate_name, max_destination_volume_ul):
+    """Pack transfer rows into destination wells without splitting an individual transfer."""
     capacity_nl = max_destination_volume_ul * 1000
     destination_index = 0
     used_nl = 0.0
@@ -572,16 +598,21 @@ def write_csv(path: Path, rows: Sequence[Dict[str, object]], columns: Sequence[s
         writer.writerows(rows)
 
 
-def valid_well_list(text: str) -> List[str]:
+def valid_well_list(text: str, plate_size=384) -> List[str]:
     """Accept comma/whitespace-separated addresses and normalize A1 to A01."""
+    from app_state import destination_wells
+    valid = destination_wells(plate_size)
     wells = [value.upper() for value in re.split(r"[,;\s]+", text.strip()) if value]
     invalid = [well for well in wells if not re.fullmatch(r"[A-P](?:0?[1-9]|1[0-9]|2[0-4])", well)]
     if invalid:
         raise ValueError(
-            "Invalid destination well address(es): {}. Enter individual addresses from A01 to P24 "
+            "Invalid destination well address(es): {}. Enter individual addresses from A01 to {} "
             "(for example: A01, A02, A03), not labels or ranges. "
             "Changing a plate label or Used status does not change the Destination wells field.".format(
-                ", ".join(invalid)
+                ", ".join(invalid), valid[-1]
             )
         )
-    return ["{}{:02d}".format(well[0], int(well[1:])) for well in wells]
+    normalized = ["{}{:02d}".format(well[0], int(well[1:])) for well in wells]
+    if set(normalized) - set(valid):
+        raise ValueError("Invalid destination wells for a {}-well plate. Enter addresses from A01 to {}.".format(plate_size, valid[-1]))
+    return normalized

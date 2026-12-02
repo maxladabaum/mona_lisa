@@ -125,7 +125,6 @@ def test_six_by_six_overlap_can_preview_but_cannot_prepare():
 
 def test_ui_scheme_overlap_is_deferred_until_preparation(tmp_path, monkeypatch):
     import picklist_app
-    from image_encoding import SELECTABLE_SCHEMES
     for name in ('CONFIG_PATH', 'PLATE_STATE_PATH', 'STORAGE_STATE_PATH'):
         monkeypatch.setattr(picklist_app, name, tmp_path / (name + '.json'))
     app = picklist_app.PicklistApp()
@@ -136,10 +135,14 @@ def test_ui_scheme_overlap_is_deferred_until_preparation(tmp_path, monkeypatch):
         value['always_on_sites'] = ['H01-12']
         view._apply_barcode_schema(value)
         with patch('rgb_image_view.messagebox.showerror') as error:
-            view.scheme.set(SELECTABLE_SCHEMES['tiles_6x6'].label)
-            assert view._scheme_id() == 'tiles_6x6'
+            # Each bit count now retains its own layout. Explicitly apply this
+            # conflicting custom layout to seven bits to exercise deferred checks.
+            view.barcode_bit_count.set('7')
+            view._bit_count_changed()
+            view._apply_barcode_schema(value)
+            view.tile_count.set('1'); view._tile_count_changed()
             error.assert_not_called()
-            view.designs = view._compile_scheme([[[0, 0, 0] for _ in range(36)] for _ in range(48)], 'tiles_6x6')
+            view.designs = view._compile_scheme([[[0, 0, 0] for _ in range(6)] for _ in range(8)], view._scheme_id())
             view._prepare()
             error.assert_called_once()
             assert 'overlap' in error.call_args.args[1]

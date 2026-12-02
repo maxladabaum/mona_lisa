@@ -26,6 +26,7 @@ class MixingPreviewTests(unittest.TestCase):
                         "base_path": str(base), "transfer_volume": str(transfer_volume),
                         "transfers_per_source": str(repeats), "destination_wells": "A01",
                         "source_plate_type": "384PP_AQ_BP", "destination_plate": "Destination",
+                        "destination_plate_size": "384",
                         "max_volume": "12.5", "staple": "200000,1,10,20",
                         "scaffold": "400,0.1,3,4", "magnesium": "0,0.2,100,1",
                         "sodium": "0,0.3,2,100", "te_10x": "0,10,1,2",
@@ -90,6 +91,7 @@ class MixingPreviewTests(unittest.TestCase):
         interpreter = tk.Tcl()
         names = (
             "base_path", "destination_wells", "destination_plate", "source_plate_type",
+            "destination_plate_size",
             "transfers_per_source", "transfer_volume", "max_volume", "hinge_type",
             "staple", "scaffold", "magnesium", "sodium", "te_10x", "desired",
         )
@@ -135,6 +137,7 @@ class MixingPreviewTests(unittest.TestCase):
                             "base_path": str(base), "transfer_volume": "25",
                             "transfers_per_source": str(repeats), "destination_wells": "A01",
                             "source_plate_type": "384PP_AQ_BP", "destination_plate": "Destination",
+                            "destination_plate_size": "384",
                             "max_volume": "12.5", "staple": "200000,1,0,0",
                             "scaffold": "400,0.1,0,0", "magnesium": "0,0,100,0",
                             "sodium": "0,0,0,100", "te_10x": "0,10,0,0",

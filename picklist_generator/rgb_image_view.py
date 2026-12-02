@@ -15,10 +15,13 @@ from types import SimpleNamespace
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from destination_assignment import choose_destination_wells, assign_destination_wells
-from app_state import occupied_destination_wells, all_384_wells, create_run_output_directory, record_transfers, save_json
+from destination_assignment import (choose_destination_wells, assign_destination_wells, automatic_destination_wells,
+                                    plate_run_groups, export_plate_picklists)
+from app_state import occupied_destination_wells, destination_wells, create_run_output_directory, record_transfers, save_json
+from image_encoding import SUPPORTED_BARCODE_BITS, validate_supported_bit_count
+from shared_barcodes import validate_shared_schema
 from image_encoding import (
-    BARCODE_SCHEMA_KEYS, encoding_scheme, validate_bit_count, CHANNELS, FIT_MODES, ROWS, IMAGE_COLUMNS, active_columns, default_barcode_schema, validate_barcode_schema, fiducial_sites, DEFAULT_SCHEME, ENCODING_SCHEMES, SELECTABLE_SCHEMES, TILE_COUNT_SCHEMES, SEVEN_BIT_TILE_SCHEMES, MAX_TILES_PER_COLOR, MAX_SEVEN_BIT_TILES, physical_raster_size,
+    BARCODE_SCHEMA_KEYS, encoding_scheme, CHANNELS, FIT_MODES, ROWS, IMAGE_COLUMNS, active_columns, default_barcode_schema, validate_barcode_schema, fiducial_sites, DEFAULT_SCHEME, ENCODING_SCHEMES, SELECTABLE_SCHEMES, TILE_COUNT_SCHEMES, SEVEN_BIT_TILE_SCHEMES, MAX_TILES_PER_COLOR, MAX_SEVEN_BIT_TILES, physical_raster_size,
     bin_image, compile_designs, geometry, prepare_runs, synthesis_base_volume_nl, rgb_replacement_options, reconstruct, site_name, rotate_point, physical_reference_raster, best_image_rotation, ranked_schemes, scheme_pixel_summary, schemes_for_bits, direct_tile_schemes,
 )
 from gaussian_reconstruction import DEFAULT_FWHM_NM, DEFAULT_EXPOSURE, render_gaussian_overlay
@@ -49,6 +52,7 @@ class RGBImageView(ttk.Frame):
             "minimum_transfer_nl": "25", "transfer_increment_nl": "25",
             "final_volume": "100", "base_target": "50", "biotin_target": "50", "scaffold_target": "10",
             "destination_plate": "Destination[1]", "source_plate_type": "384PP_AQ_BP",
+            "destination_plate_size": "384",
             "max_volume": "12.5", "hinge_type": HINGE_TYPES["original"],
             "output_root": "generated_output", "start_well": "A01",
             "base_path": str(Path(app_dir) / "replacement_sheets" / "book_base.csv"),
@@ -121,6 +125,14 @@ class RGBImageView(ttk.Frame):
             encoding_scheme(saved_scheme)
         except ValueError:
             saved_scheme = DEFAULT_SCHEME
+        previous = SELECTABLE_SCHEMES[saved_scheme]
+        if previous.bit_count not in SUPPORTED_BARCODE_BITS:
+            count = min(max(previous.bit_count, 4), 8)
+            choices = direct_tile_schemes(count, previous.monochrome)
+            matching = [key for key, value in choices.items()
+                        if (value.tile_columns, value.tile_rows) == (previous.tile_columns, previous.tile_rows)]
+            saved_scheme = matching[-1] if matching else next(iter(choices))
+        app.config['image_encoding_scheme'] = saved_scheme
         self.image_mode = tk.StringVar(value="Black & white" if SELECTABLE_SCHEMES[saved_scheme].monochrome else "RGB")
         self.redundancy = tk.StringVar(value=str(SELECTABLE_SCHEMES[saved_scheme].redundancy))
         self.image_mode_summary = tk.StringVar()
@@ -133,14 +145,22 @@ class RGBImageView(ttk.Frame):
         except (ValueError, TypeError):
             saved_canvas = IMAGE_COLUMNS[:]
         self.active_row_vars = {c: tk.BooleanVar(value=c in saved_canvas) for c in IMAGE_COLUMNS}
-        saved_barcode = app.config.get("image_barcode_schema")
+        self._barcode_canvases = deepcopy(app.config.get('image_canvases_by_barcode_bits', {}))
+        self._barcode_base_canvas = app.config.get('shared_barcode_base_columns', saved_canvas[:])
+        from shared_barcodes import SharedBarcodes
+        self.shared_barcodes = SharedBarcodes(app.config)
+        self._barcode_schema_count = SELECTABLE_SCHEMES[saved_scheme].bit_count
         try:
-            self.barcode_schema = default_barcode_schema() if saved_barcode is None else validate_barcode_schema(saved_barcode)
+            self.barcode_schema = self.shared_barcodes.schema(self._barcode_schema_count)
             barcode_status = self.barcode_schema["name"] + " · {} always-on sites".format(len(self.barcode_schema["always_on_sites"]))
         except ValueError as exc:
-            self.barcode_schema = default_barcode_schema()
+            self.barcode_schema = default_barcode_schema(self._barcode_schema_count)
+            self.shared_barcodes.legacy = None
             barcode_status = "Saved schema invalid; using standard sites: {}".format(exc)
         self.barcode_schema_status = tk.StringVar(value=barcode_status)
+        if self._barcode_schema_count == 8:
+            self._exclude_fiducial_columns()
+            saved_canvas = self._active_columns()
         self.image_geometry = geometry(saved_scheme, active_image_columns=saved_canvas, barcode_schema=self.barcode_schema, validate_overlaps=False)
         self.geometry_summary = tk.StringVar()
         self.explanation = tk.StringVar()
@@ -175,11 +195,10 @@ class RGBImageView(ttk.Frame):
         scheme_bar = ttk.Frame(self)
         scheme_bar.pack(fill="x", pady=(6, 0))
         ttk.Label(scheme_bar, text="Barcode bits").pack(side="left")
-        self.bit_count_picker = ttk.Entry(scheme_bar, textvariable=self.barcode_bit_count, width=4)
+        self.bit_count_picker = ttk.Combobox(scheme_bar, textvariable=self.barcode_bit_count,
+                                           values=SUPPORTED_BARCODE_BITS, state='readonly', width=4)
         self.bit_count_picker.pack(side="left", padx=8)
-        self.bit_count_picker.bind("<Return>", self._bit_count_changed)
-        self.bit_count_picker.bind("<FocusOut>", self._bit_count_changed)
-        ttk.Label(scheme_bar, text="(2–48; Enter to apply)").pack(side="left")
+        self.bit_count_picker.bind("<<ComboboxSelected>>", self._bit_count_changed)
         ttk.Label(scheme_bar, text="Encoding scheme").pack(side="left")
         self.scheme_choice = tk.StringVar()
         self.scheme_picker = ttk.Combobox(scheme_bar, textvariable=self.scheme_choice,
@@ -230,7 +249,7 @@ class RGBImageView(ttk.Frame):
         ttk.Button(barcode_bar, text="Use Origami Templates", command=self._use_barcode_template).pack(side="left", padx=(0, 6))
         ttk.Button(barcode_bar, text="Load schema…", command=self._load_barcode_schema).pack(side="left")
         ttk.Button(barcode_bar, text="Save schema…", command=self._save_barcode_schema).pack(side="left", padx=6)
-        ttk.Button(barcode_bar, text="Reset to standard", command=lambda: self._apply_barcode_schema(default_barcode_schema())).pack(side="left")
+        ttk.Button(barcode_bar, text="Reset to standard", command=lambda: self._apply_barcode_schema(default_barcode_schema(int(self.barcode_bit_count.get())))).pack(side="left")
         ttk.Label(barcode_bar, textvariable=self.barcode_schema_status, wraplength=500).pack(side="left", padx=10)
         canvas_bar = ttk.Frame(self)
         canvas_bar.pack(fill="x", pady=(0, 6))
@@ -497,6 +516,9 @@ class RGBImageView(ttk.Frame):
                 ("Max well volume (µL)", "max_volume"))):
             ttk.Label(frame, text=label).grid(row=0, column=index*2, padx=5, sticky="w")
             ttk.Entry(frame, textvariable=self.run_variables[key], width=18).grid(row=0, column=index*2+1, padx=5)
+        ttk.Label(frame, text="Destination wells / plate").grid(row=0, column=4, padx=5, sticky="w")
+        ttk.Combobox(frame, textvariable=self.destination_plate_size, values=("384", "96"),
+                     state="readonly", width=5).grid(row=0, column=5, padx=5)
         ttk.Label(frame, text="Experiment / pool").grid(row=1, column=0, padx=5, sticky="w")
         ttk.Entry(frame, textvariable=self.barcode_experiment, width=24).grid(row=1, column=1, padx=5, sticky="w")
         ttk.Label(frame, text="Use a new name for a separately decoded batch. A fresh plate keeps the same experiment.",
@@ -836,13 +858,48 @@ class RGBImageView(ttk.Frame):
         return render_gaussian_overlay(designs, fwhm_nm, float(self.gaussian_exposure.get()), **self._light_options())
 
     def _apply_barcode_schema(self, schema):
-        value = validate_barcode_schema(schema)
+        value = validate_shared_schema(schema)
         self.barcode_schema = value
+        if self._barcode_schema_count == 8:
+            self._exclude_fiducial_columns()
         self.barcode_schema_status.set(value["name"] + " · {} always-on sites".format(len(value["always_on_sites"])))
         self.app.config["image_barcode_schema"] = deepcopy(value)
         self.app._schedule_config_save()
         self._update_scheme_controls()
         self._volumes_changed()
+
+    def _exclude_fiducial_columns(self):
+        reserved = {site.split('-')[1] for site in self.barcode_schema['always_on_sites']}
+        if not set(self._active_columns()) - reserved:
+            # Keep an invalid custom canvas editable; preparation reports the overlap.
+            return
+        for column in reserved:
+            if column in self.active_row_vars:
+                self.active_row_vars[column].set(False)
+        self.app.config['image_active_columns'] = self._active_columns()
+
+    def _sync_shared_barcodes(self, count):
+        if count != self._barcode_schema_count:
+            self.shared_barcodes.save(self._barcode_schema_count, self.barcode_schema)
+            self._barcode_canvases[str(self._barcode_schema_count)] = self._active_columns()
+            self.barcode_schema = self.shared_barcodes.schema(count)
+            self._barcode_schema_count = count
+            columns = self._barcode_canvases.get(str(count), self._barcode_base_canvas)
+            for column, variable in self.active_row_vars.items():
+                variable.set(column in columns)
+            if count == 8:
+                self._exclude_fiducial_columns()
+        self._barcode_canvases[str(count)] = self._active_columns()
+        self.app.config.update(image_canvases_by_barcode_bits=deepcopy(self._barcode_canvases),
+                               shared_barcode_base_columns=list(self._barcode_base_canvas),
+                               image_active_columns=self._active_columns())
+        self.shared_barcodes.save(count, self.barcode_schema)
+        self.barcode_schema_status.set(self.barcode_schema['name'] + ' · {} always-on sites · shared with Replacements'.format(
+            len(self.barcode_schema['always_on_sites'])))
+        guard = getattr(self.app, 'barcode_guard', None)
+        if guard is not None and (guard.schema != self.barcode_schema or guard._schema_count != count):
+            guard.sync_from_rgb()
+        self.app._schedule_config_save()
 
     def _edit_barcode_template(self):
         from barcode_template_schema import to_template
@@ -1030,10 +1087,10 @@ class RGBImageView(ttk.Frame):
 
     def _bit_count_changed(self, _event=None):
         try:
-            count = validate_bit_count(int(self.barcode_bit_count.get()))
+            count = validate_supported_bit_count(int(self.barcode_bit_count.get()))
         except ValueError:
             self.barcode_bit_count.set(str(SELECTABLE_SCHEMES[self._scheme_id()].bit_count))
-            messagebox.showerror("Invalid barcode bits", "Enter a whole number from 2 to 48.", parent=self)
+            messagebox.showerror("Invalid barcode bits", "Choose 4, 5, 6, 7, or 8 bits.", parent=self)
             return
         self.barcode_bit_count.set(str(count))
         current = SELECTABLE_SCHEMES[self._scheme_id()]
@@ -1174,6 +1231,7 @@ class RGBImageView(ttk.Frame):
     def _update_scheme_controls(self):
         self._update_image_mode_controls()
         bit_count = SELECTABLE_SCHEMES[self._scheme_id()].bit_count
+        self._sync_shared_barcodes(bit_count)
         schema_key = BARCODE_SCHEMA_KEYS[bit_count]
         if schema_key not in self.barcode_schema:
             self.barcode_schema[schema_key] = default_barcode_schema(bit_count)[schema_key]
@@ -1207,6 +1265,10 @@ class RGBImageView(ttk.Frame):
                "Assumes equal design abundance and channel brightness; barcode and fiducial sites are excluded."))
 
     def _scheme_changed(self, *_args):
+        if SELECTABLE_SCHEMES[self._scheme_id()].bit_count not in SUPPORTED_BARCODE_BITS:
+            self.scheme.set(SELECTABLE_SCHEMES[self._last_valid_scheme].label)
+            messagebox.showerror('Unsupported barcode scheme', 'Choose a scheme with 4, 5, 6, 7, or 8 bits.', parent=self)
+            return
         if SELECTABLE_SCHEMES[self._scheme_id()].bit_count != int(self.barcode_bit_count.get()):
             self.scheme.set(SELECTABLE_SCHEMES[self._last_valid_scheme].label)
             messagebox.showerror("Different barcode bit count", "Choose the matching Barcode bits before selecting this scheme.", parent=self)
@@ -1576,13 +1638,16 @@ class RGBImageView(ttk.Frame):
             messagebox.showinfo("Image required", "Upload an image and enter valid transfer volumes first.", parent=self)
             return
         try:
+            validate_supported_bit_count(SELECTABLE_SCHEMES[self._scheme_id()].bit_count)
             fiducial_sites(self.barcode_schema, self._active_columns(), SELECTABLE_SCHEMES[self._scheme_id()].bit_count)
-            wells = all_384_wells()
+            plate_size = int(self.destination_plate_size.get())
+            wells = destination_wells(plate_size)
+            start = automatic_destination_wells(1, (), self.start_well.get(), plate_size)[0]
             plate = self.destination_plate.get().strip()
             if not plate or not self.source_plate_type.get().strip() or not self.replacement_plate.get().strip() or not self.biotin_plate.get().strip():
                 raise ValueError("Enter destination/source plate names and source plate type.")
             used = self._used_wells(plate)
-            available = [well for well in wells if well not in used]
+            available = [well for well in wells[wells.index(start):] if well not in used]
             settings = {**self._transfer_limits(), "destination_plate_name": plate, "source_plate_type": self.source_plate_type.get().strip(),
                         "max_destination_volume_ul": float(self.max_volume.get()),
                         "transfers_per_source": 1, "hinge_type": next(key for key, label in HINGE_TYPES.items() if label == self.hinge_type.get())}
@@ -1594,7 +1659,8 @@ class RGBImageView(ttk.Frame):
                                 available, settings, mixing,
                                 source_concentrations_nm={color: view.concentration_nm for color, view in self.color_views.items()},
                                 biotin_source=(self.biotin_path.get(), self.biotin_plate.get().strip(), float(self.biotin_stock.get())),
-                                biotin_target_nm=float(self.biotin_target.get()))
+                                biotin_target_nm=float(self.biotin_target.get()),
+                                destination_plate_size=plate_size, occupied_wells=self._used_wells)
             batch_id = uuid4().hex
             now = datetime.now(timezone.utc).isoformat()
             for run in runs:
@@ -1604,10 +1670,14 @@ class RGBImageView(ttk.Frame):
             guard = getattr(self.app, "barcode_guard", None)
             if guard is not None:
                 guard.attach_rgb(runs)
-            selected = choose_destination_wells(self, runs, plate, used, self.start_well.get())
-            if selected is None:
-                return
-            runs = assign_destination_wells(runs, selected, self._used_wells(plate))
+            assigned = []
+            for run_plate, plate_runs in plate_run_groups(runs).items():
+                selected = choose_destination_wells(self, plate_runs, run_plate, self._used_wells(run_plate),
+                                                    start if run_plate == plate else "A01", plate_size)
+                if selected is None:
+                    return
+                assigned.extend(assign_destination_wells(plate_runs, selected, self._used_wells(run_plate), plate_size))
+            runs = assigned
             if guard is not None:
                 # Refresh reservation metadata with the actual selected wells and
                 # recheck in case registry state changed while the dialog was open.
@@ -1636,8 +1706,8 @@ class RGBImageView(ttk.Frame):
                              "rgb_run_settings": {key: variable.get() for key, variable in self.run_variables.items()},
                              "designs": deepcopy(self.designs)}
             count = sum(len(run["destination_wells"]) for run in runs)
-            self.status.set("Prepared {} independent runs using {} unused wells on {} ({}–{}). Save the batch or send it to storage.".format(
-                len(runs), count, plate, runs[0]["destination_wells"][0], runs[-1]["destination_wells"][-1]))
+            self.status.set("Prepared {} independent runs using {} unused wells across {} × {}-well plates. Save the batch or send it to storage.".format(
+                len(runs), count, len(plate_run_groups(runs)), plate_size))
             if self.auto_export_templates.get():
                 from alignment_template_export import export_alignment_templates
                 root = Path(self.output_root.get()).expanduser()
@@ -1786,13 +1856,14 @@ class RGBImageView(ttk.Frame):
             output = create_run_output_directory(Path(folder))
             from alignment_template_export import export_alignment_templates
             export_alignment_templates(output / "alignment_templates", self.snapshot, self.runs)
-            write_csv(output / "picklist_combined.csv", combine_picklists([run["picklist"] for run in self.runs]), PICKLIST_COLUMNS)
+            plate_exports = export_plate_picklists(output, self.runs)
             for run in self.runs:
                 run_dir = output / run["run_name"]
                 write_csv(run_dir / "picklist.csv", run["picklist"], PICKLIST_COLUMNS)
                 write_csv(run_dir / "mixing_recipe.csv", run["mixing_recipe"], ("Reagent", "Volume_uL"))
             manifest = deepcopy(self.snapshot)
             manifest["alignment_template_directory"] = "alignment_templates"
+            manifest["destination_plates"] = plate_exports
             manifest["runs"] = [{key: run[key] for key in ("run_name", "destination_plate_name", "destination_wells", "transfer_count", "d_biotin", "id", "source_run_id", "barcode_experiment")} for run in self.runs]
             save_json(output / "image_manifest.json", manifest)
             pixel_rows = []
@@ -1887,6 +1958,8 @@ class EncodingComparison(tk.Toplevel):
     def __init__(self, owner):
         super().__init__(owner.winfo_toplevel())
         self.owner = owner
+        self.schemes = {key: scheme for key, scheme in ENCODING_SCHEMES.items()
+                        if scheme.bit_count in SUPPORTED_BARCODE_BITS}
         self.title("Compare original RGB encoding schemes")
         self.geometry("1200x700")
         self.minsize(620, 400)
@@ -1900,7 +1973,7 @@ class EncodingComparison(tk.Toplevel):
         ttk.Button(loading, text="Refresh comparison", command=self.refresh).pack(anchor="w")
         self.progress_text = tk.StringVar(value="Ready to compare")
         ttk.Label(loading, textvariable=self.progress_text).pack(anchor="w")
-        self.progress = ttk.Progressbar(loading, mode="determinate", maximum=len(ENCODING_SCHEMES))
+        self.progress = ttk.Progressbar(loading, mode="determinate", maximum=len(self.schemes))
         self.progress.pack(fill="x", pady=(4, 0))
         host = ttk.Frame(self)
         host.pack(fill="both", expand=True, padx=8)
@@ -1924,8 +1997,8 @@ class EncodingComparison(tk.Toplevel):
         self._binned_cache = {}
         self._source_key = None
         family_columns = {key: index for index, key in enumerate(
-            key for key, scheme in ENCODING_SCHEMES.items() if not scheme.tiled)}
-        for index, (scheme_id, scheme) in enumerate(ENCODING_SCHEMES.items()):
+            key for key, scheme in self.schemes.items() if not scheme.tiled)}
+        for index, (scheme_id, scheme) in enumerate(self.schemes.items()):
             info = geometry(scheme_id)
             card = ttk.LabelFrame(cards, text="{}-bit {}×{}{}".format(scheme.bit_count, scheme.x_states, scheme.y_states, " · 4 quadrants" if scheme.tiled else (" + parity" if scheme.parity else "")), padding=6)
             card.grid(row=1 if scheme.tiled else 0,
@@ -1947,7 +2020,7 @@ class EncodingComparison(tk.Toplevel):
 
     def use_scheme(self, scheme_id):
         if self.owner._scheme_id() != scheme_id:
-            self.owner.scheme.set(ENCODING_SCHEMES[scheme_id].label)
+            self.owner.scheme.set(self.schemes[scheme_id].label)
 
     def mark_stale(self):
         self.progress_text.set("Alignment settings changed — click Refresh comparison to update these previews.")
@@ -1964,7 +2037,7 @@ class EncodingComparison(tk.Toplevel):
 
     def refresh(self):
         owner = self.owner
-        total = len(ENCODING_SCHEMES)
+        total = len(self.schemes)
         self.configure(cursor="watch")
         for button in self.buttons.values():
             button.configure(state="disabled")
@@ -1980,7 +2053,7 @@ class EncodingComparison(tk.Toplevel):
                 self._source_key = source_key
             images = {}
             optimization_metrics = {}
-            for index, (scheme_id, scheme) in enumerate(ENCODING_SCHEMES.items()):
+            for index, (scheme_id, scheme) in enumerate(self.schemes.items()):
                 label = "{}-bit {}×{}".format(scheme.bit_count, scheme.x_states, scheme.y_states)
                 self._show_progress(index, "{} of {} complete · Loading {}…".format(index, total, label))
                 if scheme_id not in self._binned_cache:
@@ -2009,7 +2082,7 @@ class EncodingComparison(tk.Toplevel):
                     metrics = optimization_metrics[scheme_id]
                     self.metrics[scheme_id].set(self.metrics[scheme_id].get() + "\nHeld-out RMSE {:.4f} → {:.4f}".format(
                         metrics["validation_baseline"]["expected_mse"]**.5, metrics["validation_optimized"]["expected_mse"]**.5))
-                scheme = ENCODING_SCHEMES[scheme_id]
+                scheme = self.schemes[scheme_id]
                 detail = "\n{} bits · {} sites/bit · {}".format(scheme.bit_count, info["sites_per_bit"],
                     "even parity" if scheme.parity else "no parity")
                 detail += "\n{display_field_width_nm:g} × {display_field_height_nm:g} nm field".format(**info)
@@ -2019,7 +2092,7 @@ class EncodingComparison(tk.Toplevel):
                         detail += "\nUnequal sampling; equal physical areas"
                 detail += "\nCanvas exposure compensation {:g}×".format(achievable.metadata.get("canvas_area_gain", 1))
                 detail += "\nAt least {} destination wells".format(scheme.design_count)
-                if scheme.design_count > 384:
+                if scheme.design_count > int(owner.destination_plate_size.get()):
                     detail += " (exceeds one plate)"
                 if owner.alignment_enabled.get():
                     detail += "\n{} origami total at {} / design".format(
@@ -2050,7 +2123,7 @@ class EncodingComparison(tk.Toplevel):
             light_summary += "Canvas-area exposure compensation enabled. " if owner.compensate_area.get() else "No canvas-area exposure compensation. "
             self.summary.set(settings_summary + light_summary + "{} · origami {}° clockwise · FWHM {} nm · shared exposure {}×. Equal channel brightness. Clipped pixels: {}.".format(
                 owner.fit_mode.get(), owner.rotation.get(), owner.gaussian_fwhm.get(), owner.gaussian_exposure.get(),
-                "; ".join("{}×{}: {:.1%}".format(ENCODING_SCHEMES[key].x_states, ENCODING_SCHEMES[key].y_states,
+                "; ".join("{}×{}: {:.1%}".format(self.schemes[key].x_states, self.schemes[key].y_states,
                          result.metadata["clipped_pixel_fraction"]) for key, (_, result) in images.items())))
             self._show_progress(total, "Comparison complete · {} of {} schemes".format(total, total))
         except Exception as exc:

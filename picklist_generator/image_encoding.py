@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 
+from app_state import destination_wells
+from destination_assignment import allocate_destination_plates
 from picklist_core import ReplacementSelection, generate_picklist, replacement_fractions, calculate_mixing_volumes, parse_source1, parse_source2, valid_transfer, validate_transfer_limits
 from template_generator import EXTENSION_COLUMN_SPACING_NM, EXTENSION_ROW_SPACING_NM, EXTENSION_EXTRA_COLUMN_GAP_NM
 
@@ -29,7 +31,14 @@ NINE_BIT_SITES = [tuple((row, column) for row in rows)
                                         (("H13", "H15"), ("12", "10", "08")))
                   for column in columns]
 SEVEN_BIT_SITES = NINE_BIT_SITES[:7]
+EIGHT_BIT_SITES = [tuple((row, column) for row in rows) for column, rows in (
+    ('11', ('H01', 'H03')), ('11', ('H13', 'H15')), ('10', ('H07', 'H09')),
+    ('09', ('H01', 'H03')), ('09', ('H13', 'H15')), ('08', ('H07', 'H09')),
+    ('07', ('H01', 'H03')), ('07', ('H13', 'H15')))]
+EIGHT_BIT_FIDUCIALS = ['H07-12', 'H09-12', 'H01-01', 'H03-01', 'H13-01', 'H15-01']
 MIN_BARCODE_BITS, MAX_BARCODE_BITS = 2, 48
+# Older stored schemas remain readable; new designs use only these capacities.
+SUPPORTED_BARCODE_BITS = (4, 5, 6, 7, 8)
 BARCODE_SCHEMA_KEYS = {count: "bits_{}".format(count) for count in range(MIN_BARCODE_BITS, MAX_BARCODE_BITS + 1)}
 BARCODE_SCHEMA_KEYS.update({6: "six_bit", 7: "seven_bit", 9: "nine_bit"})
 
@@ -40,9 +49,15 @@ def validate_bit_count(count):
     return count
 
 
+def validate_supported_bit_count(count):
+    if type(count) is not int or count not in SUPPORTED_BARCODE_BITS:
+        raise ValueError('Choose 4, 5, 6, 7, or 8 barcode bits. No supported scheme exists outside this range.')
+    return count
+
+
 def default_bit_sites(count):
     validate_bit_count(count)
-    legacy = {6: BIT_SITES, 7: SEVEN_BIT_SITES, 9: NINE_BIT_SITES}
+    legacy = {6: BIT_SITES, 7: SEVEN_BIT_SITES, 8: EIGHT_BIT_SITES, 9: NINE_BIT_SITES}
     if count in legacy:
         return legacy[count]
     sites = [(row, "{:02d}".format(column)) for column in range(12, 6, -1) for row in ROWS]
@@ -56,7 +71,8 @@ def default_barcode_schema(bit_count=None):
     counts = {6, 7, 9}
     if bit_count is not None:
         counts.add(validate_bit_count(bit_count))
-    return {"version": 1, "name": "Standard barcode sites", "always_on_sites": [],
+    return {"version": 1, "name": "Standard barcode sites",
+            "always_on_sites": list(EIGHT_BIT_FIDUCIALS) if bit_count == 8 else [],
             **{key: [{"bit": i+1, "sites": ["{}-{}".format(*site) for site in sites]}
                      for i, sites in enumerate(groups)]
                for count in sorted(counts) for key in (BARCODE_SCHEMA_KEYS[count],)
@@ -127,7 +143,7 @@ def validate_barcode_schema(schema, bit_count=None):
 def fiducial_sites(schema=None, active_image_columns=None, bit_count=None, *, validate_overlaps=True):
     value = default_barcode_schema(bit_count) if schema is None else validate_barcode_schema(schema, bit_count if validate_overlaps else None)
     sites = [tuple(site.split("-")) for site in value["always_on_sites"]]
-    overlap = ["-".join(site) for site in sites if site[1] in active_columns(active_image_columns)]
+    overlap = ["-".join(site) for site in sites if active_image_columns is not None and site[1] in active_columns(active_image_columns)]
     if overlap and validate_overlaps:
         raise ValueError("Always-on sites overlap the active analog canvas: {}. Exclude their analog rows first.".format(", ".join(overlap)))
     return sites
@@ -150,6 +166,14 @@ def active_columns(columns=None):
     if not values or len(values) != len(set(values)) or any(c not in IMAGE_COLUMNS for c in values):
         raise ValueError("Select at least one analog row from 06 through 01, without duplicates.")
     return [c for c in IMAGE_COLUMNS if c in values]
+
+
+def default_image_columns(columns, schema, count):
+    """When no canvas was requested, leave permanent fiducial columns free."""
+    if columns is None:
+        reserved = {column for _, column in fiducial_sites(schema, bit_count=count, validate_overlaps=False)}
+        columns = [column for column in IMAGE_COLUMNS if column not in reserved]
+    return active_columns(columns)
 
 
 def canvas_span(columns=None):
@@ -317,7 +341,7 @@ _generated_bit_counts = {6, 7, 9}
 
 
 def schemes_for_bits(bit_count, monochrome=False, redundancy=1):
-    validate_bit_count(bit_count)
+    validate_supported_bit_count(bit_count)
     if type(redundancy) is not int or not 1 <= redundancy <= min(1 << bit_count, 384):
         raise ValueError("Redundancy must be a whole number within the barcode capacity (maximum 384).")
     if not monochrome and redundancy != 1:
@@ -435,7 +459,7 @@ def rotate_pixels(pixels, rotation_degrees):
 def physical_raster_size(scheme_id=DEFAULT_SCHEME, active_image_columns=None):
     """Bounded square-pixel raster with exact physical aspect and resolved bins."""
     scheme = encoding_scheme(scheme_id)
-    span = canvas_span(active_image_columns)
+    span = canvas_span(default_image_columns(active_image_columns, None, scheme.bit_count))
     # Each equal-sized tile must have whole raster cells for all of its
     # local shifts. Using the global state count here needlessly explodes
     # raster sizes for uneven joint-code partitions.
@@ -456,10 +480,11 @@ def physical_reference_raster(raster, scheme_id=DEFAULT_SCHEME, rotation_degrees
     """Render a sample grid using its physical cell sizes, including unequal quadrants."""
     from PIL import Image
     scheme = encoding_scheme(scheme_id)
+    active_image_columns = default_image_columns(active_image_columns, None, scheme.bit_count)
     size = physical_raster_size(scheme_id, active_image_columns)
     if active_columns(active_image_columns) != IMAGE_COLUMNS:
         from PIL import ImageDraw
-        info = geometry(scheme_id, 0, active_image_columns)
+        info = geometry(scheme_id, 0, active_image_columns, validate_overlaps=False)
         result = Image.new("RGB", size)
         draw = ImageDraw.Draw(result)
         for y in range(raster.height):
@@ -543,7 +568,7 @@ def placement(scheme, x, y, active_image_columns=None):
 def geometry(scheme_id=DEFAULT_SCHEME, rotation_degrees=0, active_image_columns=None, barcode_schema=None, *, validate_overlaps=True):
     scheme = encoding_scheme(scheme_id)
     bit_sites = barcode_site_groups(scheme.bit_count, barcode_schema, validate_overlaps=validate_overlaps)
-    columns = active_columns(active_image_columns)
+    columns = default_image_columns(active_image_columns, barcode_schema, scheme.bit_count)
     permanent_sites = fiducial_sites(barcode_schema, columns, scheme.bit_count, validate_overlaps=validate_overlaps)
     span = canvas_span(columns)
     width, height = len(columns) * scheme.x_states, 8 * scheme.y_states
@@ -679,7 +704,7 @@ def usable_pixel_score(scheme_id, image_size=(1, 1), fit_mode=FIT_MODES[0], acti
     Uneven local sampling is approximated by its average density.
     """
     scheme = encoding_scheme(scheme_id)
-    columns = active_columns(active_image_columns)
+    columns = default_image_columns(active_image_columns, None, scheme.bit_count)
     samples = len(columns) * scheme.x_states * 8 * scheme.y_states
     if fit_mode != FIT_MODES[0]:
         return float(samples)
@@ -693,7 +718,7 @@ def usable_pixel_score(scheme_id, image_size=(1, 1), fit_mode=FIT_MODES[0], acti
 
 def scheme_pixel_summary(scheme_id, image_size=(1, 1), fit_mode=FIT_MODES[0], active_image_columns=None):
     scheme = encoding_scheme(scheme_id)
-    width = len(active_columns(active_image_columns)) * scheme.x_states
+    width = len(default_image_columns(active_image_columns, None, scheme.bit_count)) * scheme.x_states
     height = 8 * scheme.y_states
     usable = usable_pixel_score(scheme_id, image_size, fit_mode, active_image_columns)
     return "≈{:,} usable / {:,} total {} pixels ({}×{}) · {} runs".format(
@@ -711,7 +736,7 @@ def best_rotation(image_size, scheme_id, active_image_columns=None):
     image_aspect = image_size[0] / image_size[1]
     scores = []
     for rotation in (0, 90):
-        info = geometry(scheme_id, rotation, active_image_columns)
+        info = geometry(scheme_id, rotation, active_image_columns, validate_overlaps=False)
         ratio = info['display_field_width_nm'] / info['display_field_height_nm'] / image_aspect
         scores.append(min(ratio, 1/ratio))  # Fraction occupied with aspect-preserving fit.
     return 90 if scores[1] > scores[0] and not math.isclose(scores[0], scores[1], rel_tol=1e-12) else 0
@@ -748,7 +773,7 @@ def _bin_rgb_image(path, mode=FIT_MODES[0], rotation_degrees=0, scheme_id=DEFAUL
         background.alpha_composite(oriented)
         rgb = background.convert("RGB")
     scheme = encoding_scheme(scheme_id)
-    columns = active_columns(active_image_columns)
+    columns = default_image_columns(active_image_columns, None, scheme.bit_count)
     width, height = len(columns) * scheme.x_states, 8 * scheme.y_states
     physical_raster = physical_raster_size(scheme_id, columns)
     if rotation_degrees in (90, 270):
@@ -866,7 +891,7 @@ def compile_designs(pixels, base_volume, multipliers, scheme_id=DEFAULT_SCHEME, 
     """Deinterleave each RGB channel using the selected barcode codebook."""
     scheme = encoding_scheme(scheme_id)
     bit_sites = barcode_site_groups(scheme.bit_count, barcode_schema, validate_overlaps=validate_overlaps)
-    columns = active_columns(active_image_columns)
+    columns = default_image_columns(active_image_columns, barcode_schema, scheme.bit_count)
     permanent_sites = fiducial_sites(barcode_schema, columns, scheme.bit_count, validate_overlaps=validate_overlaps)
     width, height = len(columns) * scheme.x_states, 8 * scheme.y_states
     pixel_x, pixel_y = EXTENSION_COLUMN_SPACING_NM / scheme.x_counts[0], EXTENSION_ROW_SPACING_NM / scheme.y_counts[0]
@@ -988,7 +1013,8 @@ def selection_panel(design):
     }
 
 
-def prepare_runs(designs, base_path, sources, available_wells, settings, mixing, source_concentrations_nm=None, biotin_source=None, biotin_target_nm=None):
+def prepare_runs(designs, base_path, sources, available_wells, settings, mixing, source_concentrations_nm=None, biotin_source=None, biotin_target_nm=None,
+                 destination_plate_size=None, occupied_wells=None):
     """Allocate separate wells and validate every recipe before returning any runs."""
     for design in designs:
         permanent = {tuple(site) for site in design.get("always_on_sites", [])}
@@ -1000,7 +1026,7 @@ def prepare_runs(designs, base_path, sources, available_wells, settings, mixing,
     remaining = list(available_wells)
     if len(set(remaining)) != len(remaining):
         raise ValueError("Destination wells must be unique.")
-    if len(remaining) < len(designs):
+    if destination_plate_size is None and len(remaining) < len(designs):
         raise ValueError("This batch needs at least {} destination wells; only {} are available on the selected plate.".format(len(designs),len(remaining)))
     runs = []
     biotin_rows = []
@@ -1020,6 +1046,8 @@ def prepare_runs(designs, base_path, sources, available_wells, settings, mixing,
     base_rows, base_plate = parse_source1(Path(base_path), settings["hinge_type"])
     source_rows = {}
     for design in designs:
+        if destination_plate_size is not None:
+            remaining = destination_wells(destination_plate_size)
         source_path, source_plate = sources[design["color"]]
         if source_path not in source_rows:
             source_rows[source_path] = parse_source2(Path(source_path))[0]
@@ -1053,8 +1081,13 @@ def prepare_runs(designs, base_path, sources, available_wells, settings, mixing,
                 selections.append(ReplacementSelection(Path(biotin_path), [row["Name"] for row in biotin_rows],
                     biotin_plate, desired_concentration_nm=biotin_target,
                     concentration_nm=biotin_stock))
+            replacement_plan = {}
             picklist = generate_picklist(Path(base_path), selections, remaining,
-                                        transfer_volume_nl=design["base_volume_nl"], **run_settings)
+                                        transfer_volume_nl=design["base_volume_nl"], replacement_plan=replacement_plan, **run_settings)
+            replacement_plan['mixing'] = run_mixing
+            editable_names = {site['name'] for site in design['image_sites'] if site['replacement_fraction'] > 0}
+            for site in replacement_plan['sites']:
+                site['editable'] = site['name'] in editable_names
             paint_rows = [row for row in source_rows[source_path] if row["Name"] in design["site_fractions"]]
             paint_sites = {row["Replace Well"]: row["Name"] for row in paint_rows}
             site_locations = {site_name(helix, f"{row:02d}"): f"{helix}, {row:02d}"
@@ -1086,9 +1119,15 @@ def prepare_runs(designs, base_path, sources, available_wells, settings, mixing,
                 for row in rows:
                     if row["Replace Well"] in locations_by_key:
                         source_locations[plate, row["Well"]] = locations_by_key[row["Replace Well"]]
-            for transfer in picklist:
+            source_templates = [source for site in replacement_plan['sites']
+                                for source in (site['original'], site['replacement']) if source]
+            for transfer in picklist + source_templates:
                 transfer["site_location"] = source_locations.get((transfer["Source Plate Name"], transfer["Source Well"]))
                 transfer["function"] = roles.get((transfer["Source Plate Name"], transfer["Source Well"]), "standard body")
+            from barcode_comments import annotate_picklist_comments
+            annotate_picklist_comments(picklist, [replacement_plan],
+                [['-'.join(site) for site in group] for group in design['barcode_sites']],
+                ['-'.join(site) for site in design.get('always_on_sites', [])])
             occupied = list(dict.fromkeys(row["Destination Well"] for row in picklist))
             remaining = [well for well in remaining if well not in occupied]
             total = sum(row["Transfer Volume"] for row in picklist)
@@ -1102,6 +1141,7 @@ def prepare_runs(designs, base_path, sources, available_wells, settings, mixing,
                      "hinge_type": settings["hinge_type"], "selection_panels": [selection_panel(design)],
                      "destination_plate_name": settings["destination_plate_name"], "destination_wells": occupied,
                      "transfer_count": len(picklist), "picklist": picklist, "mixing_recipe": recipe,
+                     "replacement_plan": replacement_plan,
                      "image_design": design})
         if biotin_rows:
             runs[-1]["design_names"].extend(row["Name"] for row in biotin_rows)
@@ -1114,4 +1154,7 @@ def prepare_runs(designs, base_path, sources, available_wells, settings, mixing,
             runs[-1]["d_biotin"] = {"source_path": str(biotin_path), "source_plate": biotin_plate,
                 "stock_nm": biotin_stock, "target_nm": biotin_target,
                 "staples": [dict(row) for row in biotin_rows]}
+    if destination_plate_size is not None:
+        runs = allocate_destination_plates(runs, settings['destination_plate_name'], destination_plate_size,
+                                          available_wells, occupied_wells)
     return runs

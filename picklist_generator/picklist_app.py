@@ -18,13 +18,14 @@ from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from uuid import uuid4
 
 from app_state import (
-    PLATE_ROWS,
-    all_384_wells,
+    destination_geometry,
+    destination_wells,
     clear_plate,
     create_run_output_directory,
     edit_destination_well,
     load_json,
     next_unused_wells,
+    occupied_destination_wells,
     normalize_recent_wells,
     plate_wells,
     record_transfers,
@@ -49,6 +50,17 @@ from picklist_core import (
 )
 from image_encoding import BIT_SITES, COLOR_BITS, SHIFT_STATES, synthesis_base_volume_nl
 from rgb_image_view import RGBImageView
+from destination_assignment import (export_plate_picklists, allocate_destination_plates, plate_run_groups,
+                                    choose_destination_wells, assign_destination_wells, automatic_destination_wells)
+from storage_copy import (copy_storage_runs, copied_run_names, update_copy_barcode_destinations,
+                          available_replacement_percentages, change_replacement_percentage)
+from barcode_comments import annotate_picklist_comments, annotate_run_comments
+from storage_selection_view import StorageSelectionView
+from selection_snapshots import merged_selection_panels
+from destination_plate_overview import DestinationPlateOverview
+from storage_rerandomize import rerandomize_storage
+from task_progress import run_with_progress
+from storage_manifest import export_storage_manifest
 from mirna_replacements import target_designs, anchor_position, replacement_positions
 from selection_report import write_replacement_selection_pdf, write_stored_runs_selection_pdf
 from template_generator import (
@@ -87,6 +99,7 @@ DEFAULT_CONFIG = {
     "pending_destination_wells": ["A01", "A02", "A03"],
     "recent_destination_wells": [],
     "destination_plate_name": "Destination[1]",
+    "destination_plate_size": 384,
     "source_plate_type": "384PP_AQ_BP",
     "transfers_per_source": 1,
     "transfer_volume_nL": 25,
@@ -125,6 +138,8 @@ class ScrollFrame(ttk.Frame):
 
 
 class SetView:
+    BARCODE_OUTLINE_COLOR = "#ffb347"
+    FIDUCIAL_OUTLINE_COLOR = "#d58cff"
     SELECTABLE_BG = "#ffffff"
     SELECTABLE_HOVER_BG = "#e7f5ec"
     SELECTED_BG = "#35a85b"
@@ -173,6 +188,7 @@ class SetView:
         self.variables: Dict[str, tk.BooleanVar] = {}
         self.buttons: Dict[str, tk.Checkbutton] = {}
         self.circle_sites = {}
+        self.barcode_site_roles = {}
         self.circle_radius_nm = 2.5
         self.circle_radius_var = tk.StringVar(value="2.5")
         self.circle_radius_error = tk.StringVar()
@@ -701,6 +717,8 @@ class SetView:
             x, y, r = left + x_nm * scale, top + y_nm * scale, radius * scale
             color = str(colors.get(position, "#34c6d3")) if selectable else "#62676b"
             ring = canvas.create_oval(x-r, y-r, x+r, y+r, outline=color, width=1.5)
+            canvas.create_oval(x-r-3, y-r-3, x+r+3, y+r+3, fill="", width=2.5,
+                               state="hidden", tags=("barcode_outlines", "barcode_outline_{}".format(ring)))
             dot = canvas.create_oval(x-4, y-4, x+4, y+4, fill=color, outline="")
             if configured:
                 canvas.create_text(x, y, text="", fill="white", font=("TkDefaultFont", 9, "bold"),
@@ -735,6 +753,8 @@ class SetView:
         )
 
     def _paint_square(self, name: str) -> None:
+        role = self.barcode_site_roles.get(name)
+        barcode_color = self.FIDUCIAL_OUTLINE_COLOR if role == 'fiducial' else self.BARCODE_OUTLINE_COLOR
         circle = self.circle_sites.get(name)
         if circle is not None:
             canvas, ring, dot, color = circle
@@ -744,6 +764,8 @@ class SetView:
             canvas.itemconfigure(ring, outline=color, fill=highlight if selected else "",
                                  width=3 if selected else 1.5)
             canvas.itemconfigure(dot, fill=color, state="hidden" if selected else "normal")
+            canvas.itemconfigure("barcode_outline_{}".format(ring), state="normal" if role else "hidden",
+                                 outline=barcode_color, dash=(4, 2) if role == 'fiducial' else ())
             canvas.itemconfigure("target_{}".format(ring), text=self._target_label(name) if selected else "",
                                  fill="black" if selected and self.site_fractions.get(name, 1.0) >= 0.5 else "white")
             return
@@ -755,6 +777,9 @@ class SetView:
         conflict = selected and name in self.conflicts
         highlight = self._selected_highlight(name, self.SELECTABLE_BG, self.SELECTED_BG)
         button.configure(
+            highlightthickness=3 if role else (0 if name in self.color_frames else 1),
+            highlightbackground=barcode_color if role else "#4c8f65",
+            highlightcolor=barcode_color if role else "#246b3d",
             text=(("× " if conflict else "") + self._target_label(name)) if selected else "",
             background=self.CONFLICT_BG if conflict else (highlight if selected else self.SELECTABLE_BG),
             activebackground=self.CONFLICT_BG if conflict else (highlight if selected else self.SELECTABLE_HOVER_BG),
@@ -1166,9 +1191,11 @@ class DestinationPlateView(ttk.Frame):
     LEFT = 38
     TOP = 32
 
-    def __init__(self, parent: tk.Widget, save_well) -> None:
+    def __init__(self, parent: tk.Widget, save_well, select_well=None, open_well=None) -> None:
         super().__init__(parent, padding=10)
         self.save_well = save_well
+        self.select_well = select_well
+        self.open_well = open_well
         self.selected_well = None
         self.current_labels = {}
         self.summary = tk.StringVar()
@@ -1212,34 +1239,38 @@ class DestinationPlateView(ttk.Frame):
         self.save_button.pack(side="left")
         ttk.Label(self, text="Uncheck Used to clear recorded transfers and make the well available again. Leave Label blank to show its address.").pack(fill="x", pady=(5, 0))
         self.canvas.bind("<Button-1>", self._clicked)
+        self.canvas.bind("<Double-1>", self._double_clicked)
         self.current_plate = ""
         self.current_wells: Dict[str, Dict] = {}
         self.capacity_nl = 12500
 
-    def render(self, plate_name: str, state: Dict, entered_wells: Sequence[str], capacity_ul: float) -> None:
-        if plate_name != self.current_plate:
+    def render(self, plate_name: str, state: Dict, entered_wells: Sequence[str], capacity_ul: float, plate_size=384) -> None:
+        if plate_name != self.current_plate or plate_size != getattr(self, 'plate_size', None):
             self.selected_well = None
+        self.plate_size = plate_size
+        self.rows, self.columns = destination_geometry(plate_size)
         self.current_plate = plate_name
         self.current_wells = plate_wells(state, plate_name)
         self.current_labels = state["plates"][plate_name].get("labels", {})
         self.capacity_nl = max(1, int(capacity_ul * 1000))
         entered = set(entered_wells)
-        used_count = len(self.current_wells)
-        unused_count = len(all_384_wells()) - used_count
-        total_ul = sum(int(item.get("volume_nL", 0)) for item in self.current_wells.values()) / 1000.0
+        visible_wells = set(self.current_wells) & set(destination_wells(plate_size))
+        used_count = len(visible_wells)
+        unused_count = int(plate_size) - used_count
+        total_ul = sum(int(self.current_wells[well].get("volume_nL", 0)) for well in visible_wells) / 1000.0
         self.summary.set(
-            "{} — {} used wells, {} unused wells, {:.3f} µL recorded".format(
-                plate_name, used_count, unused_count, total_ul
+            "{} — {}-well plate · {} used wells, {} unused wells, {:.3f} µL recorded".format(
+                plate_name, plate_size, used_count, unused_count, total_ul
             )
         )
         self.canvas.delete("all")
-        for column in range(1, 25):
+        for column in self.columns:
             x = self.LEFT + (column - 1) * self.CELL_WIDTH
             self.canvas.create_text(x + self.CELL_WIDTH / 2, 16, text="{:02d}".format(column))
-        for row_index, row in enumerate(PLATE_ROWS):
+        for row_index, row in enumerate(self.rows):
             y = self.TOP + row_index * self.CELL_HEIGHT
             self.canvas.create_text(20, y + self.CELL_HEIGHT / 2, text=row, font=("TkDefaultFont", 9, "bold"))
-            for column in range(1, 25):
+            for column in self.columns:
                 well = "{}{:02d}".format(row, column)
                 x = self.LEFT + (column - 1) * self.CELL_WIDTH
                 usage = self.current_wells.get(well)
@@ -1271,23 +1302,41 @@ class DestinationPlateView(ttk.Frame):
                     font=("TkDefaultFont", 7),
                     tags=("well", well),
                 )
-        width = self.LEFT + 24 * self.CELL_WIDTH + 8
-        height = self.TOP + 16 * self.CELL_HEIGHT + 8
+        width = self.LEFT + len(self.columns) * self.CELL_WIDTH + 8
+        height = self.TOP + len(self.rows) * self.CELL_HEIGHT + 8
         self.canvas.configure(scrollregion=(0, 0, width, height))
         self._load_selected()
 
-    def _clicked(self, event) -> None:
+    def _event_well(self, event):
         column = int((self.canvas.canvasx(event.x) - self.LEFT) // self.CELL_WIDTH) + 1
         row_index = int((self.canvas.canvasy(event.y) - self.TOP) // self.CELL_HEIGHT)
-        if column not in range(1, 25) or row_index not in range(16):
+        if column not in self.columns or row_index not in range(len(self.rows)):
             return
-        well = "{}{:02d}".format(PLATE_ROWS[row_index], column)
+        return "{}{:02d}".format(self.rows[row_index], column)
+
+    def _clicked(self, event) -> None:
+        well = self._event_well(event)
+        if well is None:
+            return
+        self.select(well)
+
+    def select(self, well):
         self.selected_well = well
         for item in self.canvas.find_withtag("well"):
             if self.canvas.type(item) == "rectangle":
                 selected = well in self.canvas.gettags(item)
                 self.canvas.itemconfigure(item, outline="#d62728" if selected else "#59636b", width=2 if selected else 1)
         self._load_selected()
+        if self.select_well:
+            self.select_well(self.current_plate, well)
+
+    def _double_clicked(self, event):
+        if self._event_well(event) is None:
+            return
+        self._clicked(event)
+        if self.open_well:
+            self.open_well()
+        return "break"
 
     def _save_selected(self) -> None:
         if self.selected_well:
@@ -2187,6 +2236,124 @@ class OrigamiTemplateView(ttk.Frame):
             messagebox.showerror("Could not save template", str(exc), parent=self)
 
 
+class StoredResultsWindow(tk.Toplevel):
+    """Inspect the saved transfers and recipe, independently of a prepared run."""
+
+    def __init__(self, app, run, destination=None):
+        super().__init__(app)
+        self.app = app
+        self.run = annotate_run_comments(deepcopy(run))
+        self.title('Results — ' + str(run.get('run_name') or 'Stored run'))
+        self.geometry('1100x650')
+        self.minsize(700, 400)
+        top = ttk.Frame(self, padding=10)
+        top.pack(fill='x')
+        ttk.Label(top, text=str(run.get('run_name') or 'Stored run'),
+                  font=('TkDefaultFont', 12, 'bold')).pack(anchor='w')
+        destinations = list(dict.fromkeys((str(row.get('Destination Plate Name', '')),
+                                          str(row.get('Destination Well', '')))
+                                         for row in self.run['picklist']))
+        self.destination_options = {'{} · {}'.format(*pair): pair for pair in destinations}
+        filters = ttk.Frame(top)
+        filters.pack(fill='x', pady=(8, 4))
+        ttk.Label(filters, text='Destination well:').pack(side='left', padx=(0, 6))
+        self.destination = tk.StringVar(value=next(iter(self.destination_options)) if len(destinations) == 1 else 'All wells')
+        if destination in destinations:
+            self.destination.set('{} · {}'.format(*destination))
+        self.destination_picker = ttk.Combobox(filters, textvariable=self.destination, state='readonly',
+                                              values=('All wells', *self.destination_options), width=40)
+        self.destination_picker.pack(side='left')
+        self.destination_picker.bind('<<ComboboxSelected>>', self._refresh_picklist)
+        self.summary = tk.StringVar()
+        ttk.Label(top, textvariable=self.summary).pack(anchor='w')
+        tabs = ttk.Notebook(self)
+        tabs.pack(fill='both', expand=True, padx=10, pady=(0, 10))
+        pick_page, mix_page = ttk.Frame(tabs), ttk.Frame(tabs)
+        tabs.add(pick_page, text='Saved picklist')
+        tabs.add(mix_page, text='Mixing recipe (whole run)')
+        self.pick_tree = app._tree(pick_page, PICKLIST_COLUMNS)
+        recipe = self.run.get('mixing_recipe', [])
+        if not recipe:
+            ttk.Label(mix_page, text='No mixing recipe was saved for this run.', padding=10).pack(anchor='w')
+        self.mix_tree = app._tree(mix_page, ('Reagent', 'Volume_uL'))
+        app._fill_tree(self.mix_tree, recipe, ('Reagent', 'Volume_uL'))
+        self._refresh_picklist()
+
+    def _refresh_picklist(self, _event=None):
+        destination = self.destination_options.get(self.destination.get())
+        rows = [row for row in self.run['picklist'] if destination is None or
+                (str(row.get('Destination Plate Name', '')), str(row.get('Destination Well', ''))) == destination]
+        self.app._fill_tree(self.pick_tree, rows, PICKLIST_COLUMNS)
+        volume = sum(float(row.get('Transfer Volume', 0)) for row in rows)
+        self.summary.set('{} saved transfers · {:g} nL total transfer volume'.format(len(rows), volume))
+
+
+class StoragePasteDialog(simpledialog.Dialog):
+    def __init__(self, parent, plate, plate_size, runs=()):
+        self.initial_plate, self.initial_size = plate, plate_size
+        self.original_names = [run.get('run_name') for run in runs] or ['Stored run']
+        self.existing_names = [run.get('run_name') for run in parent._storage_items()]
+        self.percentage_options = {'Keep original': None}
+        self.percentage_options.update({'{:.10g}%'.format(value): value
+                                        for value in available_replacement_percentages(runs)})
+        super().__init__(parent, 'Paste stored runs at new wells')
+
+    def body(self, master):
+        self.plate = tk.StringVar(value=self.initial_plate)
+        self.size = tk.StringVar(value=str(self.initial_size))
+        self.start = tk.StringVar(value='A01')
+        self.replacement_percentage = tk.StringVar(value='Keep original')
+        self.name_prefix = tk.StringVar()
+        self.name_suffix = tk.StringVar()
+        self.name_preview = tk.StringVar()
+        ttk.Label(master, text='Destination plate').grid(row=0, column=0, sticky='w', padx=5, pady=5)
+        first = ttk.Entry(master, textvariable=self.plate, width=28)
+        first.grid(row=0, column=1, padx=5, pady=5)
+        ttk.Label(master, text='Destination wells / plate').grid(row=1, column=0, sticky='w', padx=5, pady=5)
+        ttk.Combobox(master, textvariable=self.size, values=('96', '384'), state='readonly', width=8).grid(row=1, column=1, sticky='w', padx=5)
+        ttk.Label(master, text='Starting well').grid(row=2, column=0, sticky='w', padx=5, pady=5)
+        ttk.Entry(master, textvariable=self.start, width=8).grid(row=2, column=1, sticky='w', padx=5)
+        ttk.Label(master, text='Replacement %').grid(row=3, column=0, sticky='w', padx=5, pady=5)
+        self.percentage_picker = ttk.Combobox(master, textvariable=self.replacement_percentage,
+                                              values=tuple(self.percentage_options), state='readonly', width=20)
+        self.percentage_picker.grid(row=3, column=1, sticky='w', padx=5)
+        explanation = ('Percentages satisfy the saved transfer volumes and droplet limits for every copied row.'
+                       if len(self.percentage_options) > 1 else
+                       'No shared editable percentage is available for these rows; their original percentages will be kept.')
+        ttk.Label(master, text=explanation, wraplength=430).grid(row=4, column=0, columnspan=2, sticky='w', padx=5, pady=(6, 0))
+        for row, label, variable in ((5, 'Run name prefix (optional)', self.name_prefix),
+                                     (6, 'Run name suffix (optional)', self.name_suffix)):
+            ttk.Label(master, text=label).grid(row=row, column=0, sticky='w', padx=5, pady=5)
+            ttk.Entry(master, textvariable=variable, width=28).grid(row=row, column=1, sticky='w', padx=5)
+            variable.trace_add('write', self._update_name_preview)
+        ttk.Label(master, textvariable=self.name_preview, wraplength=430).grid(
+            row=7, column=0, columnspan=2, sticky='w', padx=5, pady=(5, 0))
+        self._update_name_preview()
+        ttk.Label(master, text='Each copy receives a fresh barcode; alignment sites stay ON.\nBiotin staples stay at 100% replacement.\nReplacement % changes other selected replacement/image sites only.\nTransfers and mixing recipes are recalculated.\nNext, assign unused wells automatically or manually.').grid(
+            row=8, column=0, columnspan=2, sticky='w', padx=5, pady=10)
+        return first
+
+    def _update_name_preview(self, *_args):
+        names = copied_run_names(self.original_names, self.existing_names,
+                                 prefix=self.name_prefix.get(), suffix=self.name_suffix.get())
+        self.name_preview.set('Copied name: ' + names[0] + (' (+{} more runs)'.format(len(names) - 1) if len(names) > 1 else ''))
+
+    def validate(self):
+        try:
+            if not self.plate.get().strip():
+                raise ValueError('Enter a destination plate name.')
+            start = automatic_destination_wells(1, (), self.start.get(), int(self.size.get()))[0]
+            if self.replacement_percentage.get() not in self.percentage_options:
+                raise ValueError('Choose an available replacement percentage from the dropdown.')
+            percentage = self.percentage_options[self.replacement_percentage.get()]
+            self.result = (self.plate.get().strip(), int(self.size.get()), start, percentage,
+                           self.name_prefix.get(), self.name_suffix.get())
+            return True
+        except ValueError as exc:
+            messagebox.showerror('Invalid destination', str(exc), parent=self)
+            return False
+
+
 class PicklistApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
@@ -2223,6 +2390,7 @@ class PicklistApp(tk.Tk):
         self.last_run_saved = False
         self.last_run_stored = False
         self._advancing_destination = False
+        self.storage_clipboard = []
         self._build()
 
     def _set_style(self) -> None:
@@ -2330,15 +2498,73 @@ class PicklistApp(tk.Tk):
         self._build_settings(settings_page, main_tabs, preview_page)
         self.base_plate.trace_add("write", self._base_plate_changed)
         self._build_manual_synthesis(replacement_content, set_tabs)
-        plate_actions = ttk.Frame(plate_page, padding=(12, 10, 12, 0))
+        plate_browser = ttk.Panedwindow(plate_page, orient='horizontal')
+        plate_browser.pack(fill='both', expand=True)
+        catalog = ttk.Frame(plate_browser, padding=10)
+        plate_browser.add(catalog, weight=0)
+        ttk.Label(catalog, text='Destination plates', font=('TkDefaultFont', 11, 'bold')).pack(anchor='w', pady=(0, 8))
+        self.show_all_plates = tk.BooleanVar(value=False)
+        self.show_all_plates_button = ttk.Checkbutton(catalog, text='Show all plates', variable=self.show_all_plates,
+                                                     command=self._toggle_all_plates)
+        self.show_all_plates_button.pack(anchor='w', pady=(0, 8))
+        self.destination_plate_list = ttk.Treeview(catalog, columns=('plate', 'size', 'used'), show='headings', selectmode='browse')
+        for column, title, width in (('plate', 'Plate', 185), ('size', 'Wells', 55), ('used', 'Used', 55)):
+            self.destination_plate_list.heading(column, text=title)
+            self.destination_plate_list.column(column, width=width, minwidth=45)
+        plate_scroll = ttk.Scrollbar(catalog, orient='vertical', command=self.destination_plate_list.yview)
+        self.destination_plate_list.configure(yscrollcommand=plate_scroll.set)
+        plate_scroll.pack(side='right', fill='y')
+        self.destination_plate_list.pack(fill='both', expand=True)
+        self.destination_plate_list.bind('<<TreeviewSelect>>', self._select_destination_plate)
+        self._inspected_plate = None
+        self._last_plate_setting = None
+        self._plate_view_sizes = {}
+        plate_content = ttk.Frame(plate_browser)
+        plate_browser.add(plate_content, weight=1)
+        plate_actions = ttk.Frame(plate_content, padding=(12, 10, 12, 0))
         plate_actions.pack(fill="x")
-        ttk.Button(plate_actions, text="Start fresh plate", command=self._start_fresh_plate).pack(side="left")
+        ttk.Label(plate_actions, text="Plate format:").pack(side="left", padx=(0, 6))
+        self.inspected_plate_size = tk.StringVar(value=self.destination_plate_size.get())
+        self.destination_format_buttons = {}
+        for size in (96, 384):
+            button = ttk.Radiobutton(plate_actions, text="{} wells".format(size), value=str(size),
+                                     variable=self.inspected_plate_size, command=self._change_inspected_plate_size)
+            button.pack(side="left", padx=(0, 10))
+            self.destination_format_buttons[size] = button
+        self.fresh_plate_button = ttk.Button(plate_actions, text="Start fresh plate", command=self._start_fresh_plate)
+        self.fresh_plate_button.pack(side='left')
+        self.delete_plate_button = ttk.Button(plate_actions, text='Delete plate…', command=self._delete_destination_plate)
+        self.delete_plate_button.pack(side='left', padx=(6, 0))
         ttk.Label(
             plate_actions,
-            text="Clears recorded usage for the currently named destination plate; generated files are not deleted.",
+            text="Clears recorded usage for the selected plate; generated files are not deleted.",
         ).pack(side="left", padx=12)
-        self.plate_view = DestinationPlateView(plate_page, self._save_destination_well)
-        self.plate_view.pack(fill="both", expand=True)
+        plate_panes = ttk.Panedwindow(plate_content, orient="vertical")
+        plate_panes.pack(fill="both", expand=True)
+        self.plate_maps = ttk.Frame(plate_panes)
+        plate_panes.add(self.plate_maps, weight=2)
+        self.no_plates_label = ttk.Label(self.plate_maps, padding=20,
+            text='No destination plates to display. New plates appear when you save or store a synthesis.')
+        self.plate_view = DestinationPlateView(self.plate_maps, self._save_destination_well,
+                                               self._show_destination_well, self._open_destination_picklist)
+        self.plate_view.pack(fill='both', expand=True)
+        self.all_plates_view = DestinationPlateOverview(self.plate_maps, self._select_overview_well,
+                                                       self._open_destination_picklist)
+        inspection = ttk.Frame(plate_panes, padding=(10, 0, 10, 8))
+        plate_panes.add(inspection, weight=1)
+        controls = ttk.Frame(inspection)
+        controls.pack(fill="x", pady=(0, 4))
+        self.destination_run_status = tk.StringVar(value="Click a well for its diagram; double-click for its picklist.")
+        ttk.Label(controls, textvariable=self.destination_run_status).pack(side="left")
+        self.destination_run_picker = ttk.Combobox(controls, state="disabled", width=36)
+        self.destination_run_picker.pack(side="left", padx=8)
+        self.destination_run_picker.bind('<<ComboboxSelected>>', lambda _event: self._preview_destination_run())
+        self.destination_picklist_button = ttk.Button(controls, text="Open well picklist", state="disabled",
+                                                       command=self._open_destination_picklist)
+        self.destination_picklist_button.pack(side="left")
+        self.destination_runs = []
+        self.destination_selection_view = StorageSelectionView(inspection)
+        self.destination_selection_view.pack(fill="both", expand=True)
         self._build_storage(storage_page)
         self._build_preview(preview_page)
         image_page = ttk.Frame(main_tabs)
@@ -2566,6 +2792,12 @@ class PicklistApp(tk.Tk):
     def _make_picklist(self) -> None:
         """Open run settings only after selected replacements pass the clash check."""
         self._lock_run_settings()
+        if self.barcode_guard.enabled.get() and self.barcode_guard.auto_assign.get():
+            try:
+                self.barcode_guard.assign_unique()
+            except (ValueError, StopIteration) as exc:
+                messagebox.showerror('Cannot assign barcode', str(exc), parent=self)
+                return
         if not self.check_selections():
             return
         if not any(view.selected() for view in self.set_views):
@@ -2814,6 +3046,7 @@ class PicklistApp(tk.Tk):
             self.output_root,
             self.destination_wells,
             self.destination_plate,
+            self.destination_plate_size,
             self.source_plate_type,
             self.transfers_per_source,
             self.transfer_volume,
@@ -2826,6 +3059,7 @@ class PicklistApp(tk.Tk):
     def _bind_preview_updates(self) -> None:
         variables = (
             self.base_path, self.destination_wells, self.destination_plate,
+            self.destination_plate_size,
             self.source_plate_type, self.transfers_per_source, self.transfer_volume,
             self.max_volume, self.hinge_type, self.staple, self.scaffold,
             self.magnesium, self.sodium, self.te_10x, self.desired,
@@ -2861,6 +3095,7 @@ class PicklistApp(tk.Tk):
                 "output_root_path": self._portable_path(self.output_root.get()),
                 "pending_destination_wells": normalize_recent_wells(self.destination_wells.get().split(",")),
                 "destination_plate_name": self.destination_plate.get().strip() or "Destination[1]",
+                "destination_plate_size": int(self.destination_plate_size.get()),
                 "source_plate_type": self.source_plate_type.get().strip(),
                 "hinge_type": self._selected_hinge_type(),
             }
@@ -2885,9 +3120,139 @@ class PicklistApp(tk.Tk):
             capacity = float(self.max_volume.get())
         except ValueError:
             capacity = 12.5
-        entered = normalize_recent_wells(self.destination_wells.get().split(","))
-        plate_name = self.destination_plate.get().strip() or "Destination[1]"
-        self.plate_view.render(plate_name, self.plate_state, entered, capacity)
+        configured = self.destination_plate.get().strip() or 'Destination[1]'
+        items = self._storage_items()
+        names = list(dict.fromkeys([configured, *self.plate_state.get('plates', {}),
+                                   *(run.get('destination_plate_name') for run in items)]))
+        deleted = set(self.plate_state.get('deleted_plates', []))
+        names = [name for name in names if name and name not in deleted]
+        if self._last_plate_setting != configured or self._inspected_plate not in names:
+            self._inspected_plate = configured if configured in names else next(iter(names), None)
+        self._last_plate_setting = configured
+        # Update existing rows in place to preserve the selection and scroll position.
+        tree = self.destination_plate_list
+        for old in tree.get_children():
+            if old not in names:
+                tree.delete(old)
+        for index, name in enumerate(names):
+            size = self._destination_view_size(name)
+            used = len(occupied_destination_wells(self.plate_state, name, items) & set(destination_wells(size)))
+            values = (name, size, used)
+            if tree.exists(name):
+                tree.item(name, values=values)
+                tree.move(name, '', index)
+            else:
+                tree.insert('', 'end', iid=name, values=values)
+        for widget in (self.delete_plate_button, self.fresh_plate_button, *self.destination_format_buttons.values()):
+            widget.configure(state='normal' if names else 'disabled')
+        if not names:
+            self.plate_view.selected_well = None
+            self.plate_view.current_plate = ''
+            self.plate_view.pack_forget()
+            self.all_plates_view.pack_forget()
+            self.all_plates_view.show_plates([], capacity, None)
+            self.no_plates_label.pack(fill='both', expand=True)
+            self._show_destination_well('', None)
+            return
+        self.no_plates_label.pack_forget()
+        active_view = self.all_plates_view if self.show_all_plates.get() else self.plate_view
+        if not active_view.winfo_manager():
+            active_view.pack(fill='both', expand=True)
+        plate_name = self._inspected_plate
+        if tree.selection() != (plate_name,):
+            tree.selection_set(plate_name)
+            tree.focus(plate_name)
+        size = self._destination_view_size(plate_name)
+        self.inspected_plate_size.set(str(size))
+        entered = normalize_recent_wells(self.destination_wells.get().split(',')) if plate_name == configured else []
+        self.plate_view.render(plate_name, self.plate_state, entered, capacity, size)
+        self._show_destination_well(plate_name, self.plate_view.selected_well)
+        if self.show_all_plates.get():
+            plates = []
+            for name in names:
+                saved = self.plate_state.get('plates', {}).get(name, {})
+                wells = {well: {} for well in occupied_destination_wells(self.plate_state, name, items)}
+                wells.update(saved.get('wells', {}))
+                plates.append(dict(name=name, size=self._destination_view_size(name),
+                    wells=wells, labels=saved.get('labels', {}),
+                    entered=set(normalize_recent_wells(self.destination_wells.get().split(','))) if name == configured else set()))
+            self.all_plates_view.show_plates(plates, capacity, (plate_name, self.plate_view.selected_well))
+
+    def _toggle_all_plates(self):
+        self.plate_view.pack_forget()
+        self.all_plates_view.pack_forget()
+        view = self.all_plates_view if self.show_all_plates.get() else self.plate_view
+        view.pack(fill='both', expand=True)
+        self._refresh_plate_view()
+
+    def _select_overview_well(self, plate, well):
+        self._inspected_plate = plate
+        self._refresh_plate_view()
+        self.plate_view.select(well)
+        self.all_plates_view.selected = (plate, well)
+        self.all_plates_view.draw()
+
+    def _destination_view_size(self, plate):
+        if plate == (self.destination_plate.get().strip() or 'Destination[1]'):
+            return int(self.destination_plate_size.get())
+        if plate in self._plate_view_sizes:
+            return self._plate_view_sizes[plate]
+        sizes = [int(run['destination_plate_size']) for run in self._storage_items()
+                 if run.get('destination_plate_name') == plate and run.get('destination_plate_size') in (96, 384, '96', '384')]
+        if sizes:
+            return max(sizes)
+        wells = set(self.plate_state.get('plates', {}).get(plate, {}).get('wells', {}))
+        return 384 if wells - set(destination_wells(96)) else int(self.destination_plate_size.get())
+
+    def _select_destination_plate(self, _event=None):
+        selected = self.destination_plate_list.selection()
+        if selected and selected[0] != self._inspected_plate:
+            self._inspected_plate = selected[0]
+            self._refresh_plate_view()
+
+    def _change_inspected_plate_size(self):
+        size = int(self.inspected_plate_size.get())
+        if self._inspected_plate == (self.destination_plate.get().strip() or 'Destination[1]'):
+            self.destination_plate_size.set(str(size))
+        else:
+            self._plate_view_sizes[self._inspected_plate] = size
+        self._refresh_plate_view()
+
+    def _show_destination_well(self, plate, well):
+        previous = self.destination_selection_view.run
+        self.destination_runs = [run for run in self._storage_items() if well and (
+            any(row.get('Destination Plate Name') == plate and row.get('Destination Well') == well
+                for row in run.get('picklist', [])) or
+            (not run.get('picklist') and run.get('destination_plate_name') == plate and well in run.get('destination_wells', [])))]
+        count = len(self.destination_runs)
+        self.destination_run_status.set('{} · {} — {} stored run(s)'.format(plate, well, count) if well else
+                                        'Click a well for its diagram; double-click for its picklist.')
+        self.destination_run_picker.configure(values=["{}. {}".format(i, run.get('run_name') or 'Stored run')
+                                                     for i, run in enumerate(self.destination_runs, 1)],
+                                              state='readonly' if count else 'disabled')
+        self.destination_run_picker.set('')
+        if count:
+            index = next((i for i, run in enumerate(self.destination_runs) if run is previous), 0)
+            self.destination_run_picker.current(index)
+        self._preview_destination_run()
+        if well and not count:
+            self.destination_selection_view.title.set('{} · {} — No stored run is available for this well.'.format(plate, well))
+            self.destination_selection_view.canvas.delete('all')
+            self.destination_selection_view.canvas.create_text(24, 30, anchor='nw', fill='#eeeeee',
+                text='Store the run to make its extension diagram and picklist available here.')
+
+    def _preview_destination_run(self):
+        index = self.destination_run_picker.current()
+        run = self.destination_runs[index] if 0 <= index < len(self.destination_runs) else None
+        self.destination_selection_view.show_run(run)
+        self.destination_picklist_button.configure(state='normal' if run and run.get('picklist') else 'disabled')
+
+    def _open_destination_picklist(self):
+        run = self.destination_selection_view.run
+        if not run or not run.get('picklist'):
+            messagebox.showinfo('No saved picklist', 'No stored picklist is available for this well. Store the run to inspect it here.', parent=self)
+            return
+        self._open_saved_results(run, (self.plate_view.current_plate, self.plate_view.selected_well))
 
     def _save_destination_well(self, plate_name: str, well: str, label: str, used: bool) -> None:
         updated = deepcopy(self.plate_state)
@@ -2917,6 +3282,7 @@ class PicklistApp(tk.Tk):
                 plate_name,
                 self.starting_well.get(),
                 self._destination_well_count(),
+                int(self.destination_plate_size.get()),
             )
             self.destination_wells.set(",".join(wells))
             self.status.set("Destination allocation will start at {}".format(wells[0]))
@@ -2925,7 +3291,7 @@ class PicklistApp(tk.Tk):
             messagebox.showerror("Invalid starting well", str(exc), parent=self)
 
     def _start_fresh_plate(self) -> None:
-        plate_name = self.destination_plate.get().strip() or "Destination[1]"
+        plate_name = self._inspected_plate or self.destination_plate.get().strip() or "Destination[1]"
         confirmed = messagebox.askyesno(
             "Start fresh destination plate",
             "Clear all recorded well usage and release existing stored-run well reservations for '{}'?\n\nStored runs and generated output folders will not be deleted.".format(plate_name),
@@ -2944,19 +3310,54 @@ class PicklistApp(tk.Tk):
             return
         self.plate_state = updated
         rgb = getattr(self, "rgb_image_view", None)
-        if rgb is not None and rgb.destination_plate.get().strip() == plate_name:
+        if rgb is not None and (rgb.destination_plate.get().strip() == plate_name or
+                               any(run['destination_plate_name'] == plate_name for run in rgb.runs)):
             rgb._invalidate()
         last_run = self.config.get("last_successful_generation")
         if isinstance(last_run, dict) and last_run.get("destination_plate_name") == plate_name:
             self.config.pop("last_successful_generation", None)
-        self.config["recent_destination_wells"] = []
-        self.starting_well.set("")
-        self.destination_wells.set(",".join(next_unused_wells(self.plate_state, plate_name, count)))
+        if plate_name == (self.destination_plate.get().strip() or 'Destination[1]'):
+            self.config["recent_destination_wells"] = []
+            self.starting_well.set("")
+            self.destination_wells.set(",".join(next_unused_wells(self.plate_state, plate_name, count, int(self.destination_plate_size.get()))))
         self._flush_config()
         self.plate_view.detail.set("{} is now recorded as a fresh, unused plate.".format(plate_name))
         self.status.set("Fresh destination plate started")
 
+    def _delete_destination_plate(self):
+        plate = self._inspected_plate
+        if not plate:
+            return
+        if not messagebox.askyesno('Delete destination plate',
+                "Delete '{}'?\n\nThis removes its map, labels, and recorded usage and releases its stored-run well reservations. "
+                "Stored runs, barcodes, and exported files are kept.\n\nSaving or storing a new synthesis to this plate name will add it back.".format(plate),
+                icon='warning', parent=self):
+            return
+        updated = deepcopy(self.plate_state)
+        clear_plate(updated, plate, self._storage_items())
+        deleted = updated.setdefault('deleted_plates', [])
+        if plate not in deleted:
+            deleted.append(plate)
+        updated['updated_utc'] = datetime.now(timezone.utc).isoformat()
+        try:
+            save_json(PLATE_STATE_PATH, updated)
+        except OSError as exc:
+            messagebox.showerror('Could not delete plate', str(exc), parent=self)
+            return
+        self.plate_state = updated
+        self._plate_view_sizes.pop(plate, None)
+        self._inspected_plate = None
+        rgb = getattr(self, 'rgb_image_view', None)
+        if rgb is not None and (rgb.destination_plate.get().strip() == plate or
+                               any(run['destination_plate_name'] == plate for run in rgb.runs)):
+            rgb._invalidate()
+        self._refresh_plate_view()
+        self.status.set("Deleted destination plate '{}'. Stored runs and exported files were kept.".format(plate))
+
     def _close_app(self) -> None:
+        if getattr(self, '_rerandomizing_barcodes', False):
+            self.bell()
+            return
         if self._config_save_job is not None:
             self.after_cancel(self._config_save_job)
             self._config_save_job = None
@@ -2977,9 +3378,11 @@ class PicklistApp(tk.Tk):
         pick.grid(row=0, column=0, sticky="new", padx=14, pady=10)
         pick.columnconfigure(1, weight=1)
         configured_plate = str(self.config.get("destination_plate_name", "Destination[1]"))
+        self.destination_plate_size = tk.StringVar(value=str(self.config.get("destination_plate_size", 384)))
         recent = normalize_recent_wells(self.config.get("recent_destination_wells", []))
         pending = normalize_recent_wells(self.config.get("pending_destination_wells", ["A01", "A02", "A03"]))
-        default_wells = next_unused_wells(self.plate_state, configured_plate, len(recent) or len(pending) or 3)
+        default_wells = next_unused_wells(self.plate_state, configured_plate, len(recent) or len(pending) or 3,
+                                          int(self.destination_plate_size.get()))
         self.base_path = self._field(pick, 0, "Base Source1", str(SHEET_DIR / BASE_PLATES[self.base_plate.get()][0]))
         self.destination_wells = self._field(pick, 1, "Destination wells", ",".join(default_wells))
         self.transfers_per_source = tk.StringVar(value="1")
@@ -2998,6 +3401,9 @@ class PicklistApp(tk.Tk):
         self.base_plate_picker = ttk.Combobox(pick, textvariable=self.base_plate,
             values=tuple(BASE_PLATES), state="readonly", width=45)
         self.base_plate_picker.grid(row=10, column=1, sticky="ew", padx=6, pady=4)
+        ttk.Label(pick, text="Destination wells / plate").grid(row=11, column=0, sticky="e", padx=6, pady=4)
+        ttk.Combobox(pick, textvariable=self.destination_plate_size, values=("384", "96"),
+                     state="readonly", width=10).grid(row=11, column=1, sticky="w", padx=6, pady=4)
         mix = ttk.LabelFrame(page, text="Mixing recipe", padding=10)
         mix.grid(row=1, column=0, sticky="new", padx=14, pady=6)
         mix.columnconfigure(1, weight=1)
@@ -3077,7 +3483,7 @@ class PicklistApp(tk.Tk):
         top.pack(fill="x")
         ttk.Label(
             top,
-            text="Stored runs remain available after restarting. Select rows to combine CSVs or export selections.",
+            text="Click a row to view its saved extension diagram. Double-click to view its picklist and recipe.",
         ).pack(side="left", fill="x", expand=True)
 
         actions = ttk.Frame(page, padding=(12, 0, 12, 8))
@@ -3103,13 +3509,26 @@ class PicklistApp(tk.Tk):
             command=self._generate_combined_storage,
         ).pack(side="right")
 
-        tree_frame = ttk.Frame(page, padding=(12, 0, 12, 6))
-        tree_frame.pack(fill="both", expand=True)
-        columns = ("Created", "Run name", "Replacements", "Destination plate", "Destination wells", "Transfers")
+        copy_actions = ttk.Frame(page, padding=(12, 0, 12, 8))
+        copy_actions.pack(fill="x")
+        self.storage_copy_button = ttk.Button(copy_actions, text="Copy selected", command=self._copy_selected_storage)
+        self.storage_copy_button.pack(side="left")
+        self.storage_paste_button = ttk.Button(copy_actions, text="Paste at new wells…", command=self._paste_storage, state="disabled")
+        self.storage_paste_button.pack(side="left", padx=6)
+        self.storage_rerandomize_button = ttk.Button(copy_actions, text='Re-randomize barcodes…',
+                                                     command=self._rerandomize_storage_barcodes, state='disabled')
+        self.storage_rerandomize_button.pack(side='left', padx=6)
+        ttk.Label(copy_actions, text="Select stored rows, then copy and paste with ⌘C / ⌘V on Mac or Ctrl+C / Ctrl+V.").pack(side="left", padx=8)
+
+        panes = ttk.Panedwindow(page, orient="vertical")
+        panes.pack(fill="both", expand=True, padx=12)
+        tree_frame = ttk.Frame(panes, padding=(0, 0, 0, 6))
+        panes.add(tree_frame, weight=1)
+        columns = ("Created", "Run name", "Barcode", "Replacements", "Destination plate", "Destination wells", "Transfers")
         self.storage_tree = ttk.Treeview(
-            tree_frame, columns=columns, show="headings", selectmode="extended"
+            tree_frame, columns=columns, show="headings", selectmode="extended", height=8
         )
-        widths = (145, 190, 270, 140, 180, 80)
+        widths = (145, 190, 110, 270, 140, 180, 80)
         for column, width in zip(columns, widths):
             self.storage_tree.heading(column, text=column)
             self.storage_tree.column(column, width=width, stretch=True)
@@ -3121,10 +3540,40 @@ class PicklistApp(tk.Tk):
         xbar.grid(row=1, column=0, sticky="ew")
         tree_frame.rowconfigure(0, weight=1)
         tree_frame.columnconfigure(0, weight=1)
+        self.storage_selection_view = StorageSelectionView(panes)
+        panes.add(self.storage_selection_view, weight=1)
         self.storage_status = tk.StringVar()
         ttk.Label(page, textvariable=self.storage_status, padding=(12, 4, 12, 10)).pack(fill="x")
         self.storage_tree.bind("<<TreeviewSelect>>", lambda _event: self._update_storage_status())
+        self.storage_tree.bind("<ButtonRelease-1>", lambda _event: self._update_storage_preview())
+        self.storage_tree.bind("<<Copy>>", self._copy_selected_storage)
+        self.storage_tree.bind("<<Paste>>", self._paste_storage)
+        self.storage_tree.bind("<Double-1>", self._open_storage_results)
+        self.storage_tree.bind("<Return>", lambda _event: self._show_storage_results(self.storage_tree.focus()))
         self._refresh_storage_tree()
+
+    def _open_storage_results(self, event):
+        if self.storage_tree.identify_region(event.x, event.y) not in ('cell', 'tree'):
+            return
+        item_id = self.storage_tree.identify_row(event.y)
+        if item_id:
+            self._show_storage_results(item_id)
+            return 'break'
+
+    def _show_storage_results(self, item_id):
+        run = next((item for item in self._storage_items() if str(item.get('id', '')) == item_id), None)
+        if run is None:
+            return
+        if not run.get('picklist'):
+            messagebox.showinfo('No saved picklist', 'This stored row has no saved picklist to display.', parent=self)
+            return
+        self._open_saved_results(run)
+
+    def _open_saved_results(self, run, destination=None):
+        previous = getattr(self, 'storage_results_window', None)
+        if previous is not None and previous.winfo_exists():
+            previous.destroy()
+        self.storage_results_window = StoredResultsWindow(self, run, destination)
 
     def _storage_items(self) -> List[Dict[str, object]]:
         items = self.storage_state.setdefault("items", [])
@@ -3137,6 +3586,7 @@ class PicklistApp(tk.Tk):
         if not hasattr(self, "storage_tree"):
             return
         selected = set(self.storage_tree.selection())
+        focused = self.storage_tree.focus()
         self.storage_tree.delete(*self.storage_tree.get_children())
         for item_index, item in enumerate(self._storage_items(), 1):
             item_id = str(item.get("id", ""))
@@ -3155,6 +3605,7 @@ class PicklistApp(tk.Tk):
                 values=(
                     created,
                     run_name,
+                    (item.get('barcode_record') or {}).get('bits', ''.join(map(str, item.get('image_design', {}).get('bits', []))) or '—'),
                     design,
                     item.get("destination_plate_name", ""),
                     well_text,
@@ -3166,7 +3617,18 @@ class PicklistApp(tk.Tk):
             self.storage_tree.selection_set(existing)
         elif self.storage_tree.get_children():
             self.storage_tree.selection_set(self.storage_tree.get_children())
+        if focused and self.storage_tree.exists(focused):
+            self.storage_tree.focus(focused)
         self._update_storage_status()
+
+        self._refresh_plate_view()
+
+    def _update_storage_preview(self):
+        selected = self.storage_tree.selection()
+        focused = self.storage_tree.focus()
+        item_id = focused if focused in selected else next(iter(selected), None)
+        run = next((item for item in self._storage_items() if str(item.get('id', '')) == item_id), None)
+        self.storage_selection_view.show_run(run)
 
     def _update_storage_status(self) -> None:
         count = len(self._storage_items())
@@ -3174,6 +3636,135 @@ class PicklistApp(tk.Tk):
         self.storage_status.set(
             "{} stored run{} • {} selected".format(count, "" if count == 1 else "s", selected)
         )
+        self.storage_copy_button.configure(state="normal" if selected else "disabled")
+        self.storage_rerandomize_button.configure(state='normal' if selected and not getattr(self, '_rerandomizing_barcodes', False) else 'disabled')
+        self.storage_paste_button.configure(state="normal" if self.storage_clipboard else "disabled")
+        self._update_storage_preview()
+
+    def _copy_selected_storage(self, _event=None):
+        selected = self._selected_storage_items()
+        if selected:
+            self.storage_clipboard = deepcopy(selected)
+            self._update_storage_status()
+            self.storage_status.set("Copied {} run(s). Use Paste at new wells to choose their destinations.".format(len(selected)))
+        return "break"
+
+    def _rerandomize_storage_barcodes(self):
+        if getattr(self, '_rerandomizing_barcodes', False):
+            return
+        selected = self._selected_storage_items()
+        if not selected:
+            return
+        ids = {run['id'] for run in selected}
+        registry = self.barcode_guard.registry
+        self._rerandomizing_barcodes = True
+        self.storage_rerandomize_button.configure(state='disabled')
+        try:
+            snapshots = deepcopy((self._storage_items(), registry, self.plate_state))
+            items, plates, reservations = run_with_progress(self, 'Re-randomizing barcodes', len(selected),
+                lambda progress: rerandomize_storage(snapshots[0], ids, snapshots[1], snapshots[2], progress=progress))
+            if not messagebox.askyesno('Re-randomize stored barcodes?',
+                    'Replace the barcode designs for {} selected runs using the 256-code pool?\n\n'
+                    'Their old codes return to the pool; codes used by unselected runs and other active reservations stay protected. '
+                    'Saved picklists, recipes, and diagrams will be updated within the existing wells.\n\n'
+                    'This changes the synthesis designs. Export new picklists afterward; previously exported files remain unchanged.'.format(len(selected)), parent=self):
+                return
+            storage = deepcopy(self.storage_state)
+            storage.update(items=items, updated_utc=datetime.now(timezone.utc).isoformat())
+            backup = STORAGE_STATE_PATH.parent / 'rerandomize_backups' / (datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S') + '_' + uuid4().hex[:8])
+            originals = [(STORAGE_STATE_PATH, self.storage_state), (PLATE_STATE_PATH, self.plate_state), (registry.path, registry.state)]
+            def save_changes(progress):
+                for index, (path, value) in enumerate(originals):
+                    progress(index, 'Saving backup: {}'.format(path.name))
+                    save_json(backup / path.name, value)
+                try:
+                    for index, (path, value) in enumerate(((registry.path, reservations), (PLATE_STATE_PATH, plates), (STORAGE_STATE_PATH, storage)), 3):
+                        progress(index, 'Saving updated {}'.format(path.name))
+                        save_json(path, value)
+                except OSError:
+                    progress(3, 'Save failed; restoring the original data…')
+                    for path, value in originals:
+                        save_json(path, value)
+                    raise
+                progress(6, 'Saved successfully')
+            run_with_progress(self, 'Saving re-randomized barcodes', 6, save_changes)
+            self.storage_state, self.plate_state, registry.state = storage, plates, reservations
+            updated = {run['id']: run for run in items if run['id'] in ids}
+            self.storage_clipboard = [deepcopy(updated.get(run['id'], run)) for run in self.storage_clipboard]
+            previous = getattr(self, 'storage_results_window', None)
+            if previous is not None and previous.winfo_exists() and previous.run.get('id') in ids:
+                previous.destroy()
+            if self.last_run_id in {run.get('source_run_id') for run in selected}:
+                self._invalidate_preview()
+            self.barcode_guard.refresh()
+            self._refresh_storage_tree()
+            self.storage_status.set('Re-randomized {} runs. Export new picklists before synthesis. Backup: {}'.format(len(selected), backup))
+        except (ValueError, OSError, KeyError) as exc:
+            messagebox.showerror('Cannot re-randomize barcodes', str(exc), parent=self)
+        finally:
+            self._rerandomizing_barcodes = False
+            self.storage_rerandomize_button.configure(state='normal' if self.storage_tree.selection() else 'disabled')
+
+    def _paste_storage(self, _event=None):
+        if not self.storage_clipboard:
+            return "break"
+        source = self.storage_clipboard[0]
+        dialog = StoragePasteDialog(self, source['destination_plate_name'], source.get('destination_plate_size', 384), self.storage_clipboard)
+        if dialog.result is None:
+            return "break"
+        try:
+            plate, size, start, percentage, prefix, suffix = dialog.result
+            copies = copy_storage_runs(self.storage_clipboard, (run.get('run_name') for run in self._storage_items()),
+                                       prefix=prefix, suffix=suffix)
+            if percentage is not None:
+                copies = [change_replacement_percentage(run, percentage, size) for run in copies]
+            copies = self.barcode_guard.assign_storage_codes(copies, size)
+            def occupied(name):
+                used = occupied_destination_wells(self.plate_state, name, self._storage_items())
+                # Even a copied row removed from Storage must move to different wells.
+                for original in self.storage_clipboard:
+                    if original['destination_plate_name'] == name:
+                        used.update(original['destination_wells'])
+                return used
+            wells = destination_wells(size)
+            available = [well for well in wells[wells.index(start):] if well not in occupied(plate)]
+            copies = allocate_destination_plates(copies, plate, size, available, occupied)
+            assigned = []
+            for name, runs in plate_run_groups(copies).items():
+                chosen = choose_destination_wells(self, runs, name, occupied(name), start if name == plate else 'A01', size)
+                if chosen is None:
+                    return "break"
+                assigned.extend(assign_destination_wells(runs, chosen, occupied(name), size))
+            update_copy_barcode_destinations(assigned)
+            entries = [run['barcode_record'] for run in assigned if run.get('barcode_record')]
+            self.barcode_guard.check_storage_codes(entries)
+            storage = deepcopy(self.storage_state)
+            storage.setdefault('items', []).extend(assigned)
+            storage.update(version=2, updated_utc=datetime.now(timezone.utc).isoformat())
+            state = deepcopy(self.plate_state)
+            record_transfers(state, combine_picklists([run['picklist'] for run in assigned]))
+            # Roll back all three local records if any write fails.
+            registry_before = deepcopy(self.barcode_guard.registry.state)
+            try:
+                self.barcode_guard.registry.reserve(entries)
+                save_json(PLATE_STATE_PATH, state)
+                save_json(STORAGE_STATE_PATH, storage)
+            except OSError:
+                self.barcode_guard.registry.state = registry_before
+                self.barcode_guard.registry.save()
+                save_json(PLATE_STATE_PATH, self.plate_state)
+                save_json(STORAGE_STATE_PATH, self.storage_state)
+                raise
+            self.storage_state, self.plate_state = storage, state
+            self.barcode_guard.refresh()
+            self._refresh_storage_tree()
+            self.storage_tree.selection_set([run['id'] for run in assigned])
+            self.storage_tree.see(assigned[0]['id'])
+            self._refresh_plate_view()
+            self.storage_status.set("Pasted {} run(s) at new wells on {} plate(s).".format(len(assigned), len(plate_run_groups(assigned))))
+        except (ValueError, OSError, KeyError) as exc:
+            messagebox.showerror('Cannot paste stored runs', str(exc), parent=self)
+        return "break"
 
     def _select_all_storage(self) -> None:
         children = self.storage_tree.get_children()
@@ -3233,7 +3824,10 @@ class PicklistApp(tk.Tk):
             "hinge_type": self.last_hinge_type,
             "selection_panels": [dict(panel) for panel in selection_panels],
             "destination_plate_name": destination_plate,
+            "destination_plate_size": int(self.destination_plate_size.get()),
             "destination_wells": destination_wells,
+            "replacement_plan": deepcopy(getattr(self, 'last_replacement_plan', None)),
+            "barcode_assignment": deepcopy(getattr(self, 'last_barcode_assignment', None)),
             "transfer_count": len(self.last_picklist),
             "source_run_id": self.last_run_id,
             "source_picklist_path": (
@@ -3295,7 +3889,7 @@ class PicklistApp(tk.Tk):
         )
         self.config["recent_destination_wells"] = used_destination_wells
         next_destination_wells = next_unused_wells(
-            self.plate_state, destination_plate, len(used_destination_wells) or 1
+            self.plate_state, destination_plate, len(used_destination_wells) or 1, int(self.destination_plate_size.get())
         )
         self.starting_well.set("")
         # Advancing to the next run's wells must preserve this committed preview
@@ -3428,7 +4022,8 @@ class PicklistApp(tk.Tk):
                     parent=self,
                 )
                 return
-            runs.append({"run_name": run_name, "panels": panels})
+            runs.append({"run_name": run_name, "panels": merged_selection_panels(
+                panels, (item.get('barcode_assignment') or {}).get('panels', []))})
         if upgraded:
             self.storage_state["version"] = 2
             self.storage_state["updated_utc"] = datetime.now(timezone.utc).isoformat()
@@ -3461,8 +4056,9 @@ class PicklistApp(tk.Tk):
             combined_picklist = combine_picklists(picklists)  # type: ignore[arg-type]
             separated_recipes = separate_mixing_recipes(recipes)  # type: ignore[arg-type]
             run_directory = self._shared_export_directory()
-            picklist_output = run_directory / "picklist_combined.csv"
-            write_csv(picklist_output, combined_picklist, PICKLIST_COLUMNS)
+            plate_exports = export_plate_picklists(run_directory, selected)
+            save_json(run_directory / "destination_plates.json", {"destination_plates": plate_exports})
+            recipe_files = []
             for index, (item, recipe) in enumerate(zip(selected, separated_recipes), 1):
                 run_name = str(item.get("run_name", "")).strip() or "run_{}".format(index)
                 safe_name = re.sub(r"[^A-Za-z0-9_-]+", "_", run_name).strip("_")[:80]
@@ -3471,14 +4067,17 @@ class PicklistApp(tk.Tk):
                     index, safe_name
                 )
                 write_csv(recipe_output, recipe, ("Reagent", "Volume_uL"))
+                recipe_files.append(recipe_output.name)
+            export_storage_manifest(run_directory, selected, plate_exports, recipe_files)
             self.storage_status.set(
-                "Combined {} runs into {} transfers and {} separate recipes; files saved in {}".format(
+                "Combined {} runs into {} transfers and {} separate recipes, with barcode manifest; files saved in {}".format(
                     len(selected), len(combined_picklist), len(separated_recipes), run_directory.name
                 )
             )
             messagebox.showinfo(
                 "Combined files generated",
-                "Saved picklist_combined.csv and {} separate mixing recipe{} in:\n{}".format(
+                "Saved {} plate picklist(s), {} separate mixing recipe{}, storage_manifest.json, and barcode_run_map.csv in:\n{}".format(
+                    len(plate_exports),
                     len(separated_recipes),
                     "" if len(separated_recipes) == 1 else "s",
                     run_directory,
@@ -3510,6 +4109,9 @@ class PicklistApp(tk.Tk):
 
     def generate(self, tabs: ttk.Notebook, preview_page: ttk.Frame) -> None:
         try:
+            guard = getattr(self, "barcode_guard", None)
+            if guard is not None and guard.enabled.get() and guard.auto_assign.get():
+                guard.assign_unique()
             if not self.check_selections():
                 self.status.set("Generation stopped — resolve selection clashes")
                 tabs.select(self.replacement_page)
@@ -3552,9 +4154,10 @@ class PicklistApp(tk.Tk):
             transfer_volume = self._manual_base_transfer() if hasattr(self,"_manual_base_transfer") else float(self.transfer_volume.get())
             transfers_per_source = 1 if hasattr(self,"_manual_base_transfer") else int(self.transfers_per_source.get())
             transfer_limits = self._manual_transfer_limits() if hasattr(self,"_manual_transfer_limits") else {}
-            destination_wells = valid_well_list(self.destination_wells.get())
+            destination_wells = valid_well_list(self.destination_wells.get(), int(self.destination_plate_size.get()))
             staple = parse_vector(self.staple.get(), 4, "Base staple")
             self.destination_wells.set(",".join(destination_wells))
+            replacement_plan = {}
             picklist = generate_picklist(
                 Path(self.base_path.get()), selections, destination_wells,
                 self.source_plate_type.get().strip(), self.destination_plate.get().strip(),
@@ -3562,6 +4165,7 @@ class PicklistApp(tk.Tk):
                 hinge_type=self._selected_hinge_type(),
                 base_concentration_nm=staple[0],
                 base_desired_concentration_nm=desired[1],
+                replacement_plan=replacement_plan,
                 **transfer_limits,
             )
             unique_sources = {(str(row["Source Plate Name"]), str(row["Source Well"])) for row in picklist}
@@ -3572,16 +4176,36 @@ class PicklistApp(tk.Tk):
             # the base target concentration, including plate targets and dilute stocks.
             # All staple stocks share the buffer composition in the staple vector.
             effective_staples = total_volume_nl / (transfer_volume * transfers_per_source)
-            mixing = calculate_mixing_volumes(
-                staple, effective_staples,
-                parse_vector(self.scaffold.get(), 4, "Scaffold"),
-                parse_vector(self.magnesium.get(), 4, "Mg"), parse_vector(self.sodium.get(), 4, "Na"),
-                parse_vector(self.te_10x.get(), 4, "10X TE"), desired,
-            )
+            mixing_inputs = dict(staple=staple, scaffold=parse_vector(self.scaffold.get(), 4, "Scaffold"),
+                                 magnesium=parse_vector(self.magnesium.get(), 4, "Mg"), sodium=parse_vector(self.sodium.get(), 4, "Na"),
+                                 te_10x=parse_vector(self.te_10x.get(), 4, "10X TE"), desired=desired)
+            mixing = calculate_mixing_volumes(number_of_staples=effective_staples, **mixing_inputs)
             requested_ul = mixing[0]["Volume_uL"]
             if requested_ul > available_ul + 1e-9:
                 raise ValueError("Requested staple volume ({:.3f} µL) exceeds picklist availability ({:.3f} µL).".format(requested_ul, available_ul))
             self.last_picklist, self.last_mix = picklist, mixing
+            replacement_plan['mixing'] = mixing_inputs
+            from barcode_registry import layout, location
+            aliases = {name: site for view in self.set_views for name, site in getattr(view, 'r1_locations', {}).items()}
+            for site in replacement_plan['sites']:
+                site['position'] = location(site['name']) or aliases.get(site['name'])
+            if barcode_entry:
+                protected = {site for group in layout(barcode_entry['schema'], barcode_entry['bit_count']) for site in group}
+                protected.update(barcode_entry['schema'].get('always_on_sites', []))
+                for site in replacement_plan['sites']:
+                    site['editable'] = site['position'] not in protected
+            self.last_replacement_plan = replacement_plan
+            self.last_barcode_assignment = None
+            if guard is not None:
+                try:
+                    self.last_barcode_assignment = guard.manual_assignment_context(replacement_plan)
+                except (ValueError, StopIteration, OSError):
+                    # Preserve ordinary synthesis for sources/layouts without barcode sites.
+                    # A later paste requires complete saved barcode inputs and explains how to regenerate.
+                    pass
+            annotate_picklist_comments(picklist, [replacement_plan, self.last_barcode_assignment],
+                layout(barcode_entry['schema'], barcode_entry['bit_count']) if barcode_entry else [],
+                barcode_entry['schema'].get('always_on_sites', []) if barcode_entry else [])
             self.last_design_names = design_names
             self.last_hinge_type = self._selected_hinge_type()
             self.last_selection_panels = self._replacement_selection_panels()

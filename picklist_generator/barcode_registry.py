@@ -7,9 +7,10 @@ import json
 import math
 from pathlib import Path
 import re
+import random
 from uuid import uuid4
 
-from image_encoding import default_barcode_schema, validate_barcode_schema
+from image_encoding import default_barcode_schema, validate_barcode_schema, validate_supported_bit_count
 
 
 def now():
@@ -75,6 +76,26 @@ def from_rgb(run, experiment):
                   run.get('destination_plate_name', ''), run.get('destination_wells', []), 'RGB')
 
 
+def storage_records(items):
+    """All assigned codes in Storage, including records from other experiments."""
+    result = []
+    for item in items:
+        if item.get('barcode_record'):
+            result.append(item['barcode_record'])
+        elif item.get('image_design'):
+            result.append(from_rgb(item, item.get('barcode_experiment', 'Default')))
+    return result
+
+
+def check_storage_unique(candidate, records):
+    for entry in records:
+        if entry['id'] == candidate['id']:
+            continue
+        if entry['bits'] == candidate['bits'] or set(entry['on_sites']) == set(candidate['on_sites']):
+            raise ValueError('Already used in Storage: code {} conflicts with {} on {}.'.format(
+                candidate['bits'], entry['run_name'], entry['destination_plate_name']))
+
+
 class BarcodeRegistry:
     def __init__(self, path):
         self.path = Path(path)
@@ -100,7 +121,107 @@ class BarcodeRegistry:
             if entry['layout_key'] != candidate['layout_key']:
                 raise ValueError('Incompatible barcode layouts in experiment {!r}: {}. For a separately decoded batch, enter a new Experiment / pool name in RGB run settings. Samples pooled together must use the same decoding schema. Starting a fresh destination plate does not reset barcode reservations.'.format(candidate['experiment'], description))
             if entry['on_sites'] == candidate['on_sites']:
+                # Explicit Storage copies are repeat syntheses of one design.
+                # Keep separate records/wells without permitting unrelated code reuse.
+                if (entry.get('replicate_of') or entry['id']) == (candidate.get('replicate_of') or candidate['id']):
+                    continue
                 raise ValueError('Already used: code {} conflicts with {}.'.format(candidate['bits'], description))
+
+    def unused_record(self, template, stored=(), additional=(), even_parity=False, *, randomize=False, exclude_bits=()):
+        """Find a globally unused Storage code without reserving it or changing inputs."""
+        groups = layout(template['schema'], template['bit_count'])
+        # Reject incompatible active layouts once, before searching a large code space.
+        for entry in [*self.entries, *additional]:
+            if (not entry.get('released') and entry['experiment'] == template['experiment']
+                    and entry['layout_key'] != template['layout_key']):
+                raise ValueError('Incompatible barcode layouts in experiment {!r}. Use the same schema or a separate experiment.'.format(template['experiment']))
+        data_bits = len(groups) - int(even_parity)
+        codes = range(1 << data_bits)
+        if randomize:
+            validate_supported_bit_count(len(groups))
+            codes = list(codes)
+            random.shuffle(codes)
+        excluded_available = False
+        for code in codes:
+            bits = format(code, '0{}b'.format(data_bits))
+            if even_parity:
+                bits += str(sum(map(int, bits)) % 2)
+            fractions = dict(template['fractions'])
+            fractions.update({site: float(bit) for bit, group in zip(bits, groups) for site in group})
+            fractions.update({site: 1.0 for site in template['schema'].get('always_on_sites', [])})
+            candidate = record(template['schema'], len(groups), fractions, template['experiment'], template['id'],
+                               template['run_name'], template['destination_plate_name'], template['destination_wells'], template['origin'])
+            try:
+                check_storage_unique(candidate, [*stored, *additional])
+                self.check(candidate, additional)
+            except ValueError as exc:
+                if 'Already used' in str(exc):
+                    continue
+                raise
+            if bits in exclude_bits:
+                excluded_available = True
+                continue
+            return candidate
+        if excluded_available:
+            raise ValueError('No different unused barcode is available. The current selection was kept.')
+        detail = ''
+        if 4 <= len(groups) <= 8:
+            counts = self.capacity(template, stored, additional, even_parity)
+            detail = ('\nOf {total} possible codes: {storage} blocked by Storage/clipboard, '
+                      '{reservations} additional codes reserved in pool {pool!r}, and '
+                      '{batch} selected for this pending batch. {available} remain available.').format(
+                          **counts, pool=template['experiment'])
+        raise ValueError('All codes in this {}-bit schema are used or reserved.{}\n'
+                         'Review older reservations in Replacements → Registry…; removing a row from Storage does not release its barcode. '
+                         'Release only codes that no longer need protection in this pool, or reduce the batch size. Nothing was saved.'.format(len(groups), detail))
+
+    def capacity(self, template, stored=(), additional=(), even_parity=False):
+        """Count distinct available patterns, separating historical and batch reservations."""
+        groups = layout(template['schema'], template['bit_count'])
+        validate_supported_bit_count(len(groups))
+        stored = [r for r in stored if r['id'] != template['id']]
+        active = [r for r in self.entries if not r.get('released') and
+                  r['experiment'] == template['experiment'] and r['id'] != template['id']]
+        pending = [r for r in additional if r['id'] != template['id']]
+        stored_bits, stored_sites = {r['bits'] for r in stored}, {frozenset(r['on_sites']) for r in stored}
+        pending_bits, pending_sites = {r['bits'] for r in pending}, {frozenset(r['on_sites']) for r in pending}
+        reserved_sites = {frozenset(r['on_sites']) for r in active}
+        data_bits = len(groups) - int(even_parity)
+        counts = dict(total=1 << data_bits, storage=0, reservations=0, batch=0, available=0)
+        for code in range(1 << data_bits):
+            bits = format(code, '0{}b'.format(data_bits))
+            if even_parity:
+                bits += str(sum(map(int, bits)) % 2)
+            sites = frozenset(site for bit, group in zip(bits, groups) if bit == '1' for site in group)
+            category = ('storage' if bits in stored_bits or sites in stored_sites else
+                        'reservations' if sites in reserved_sites else
+                        'batch' if bits in pending_bits or sites in pending_sites else 'available')
+            counts[category] += 1
+        return counts
+
+    def unstored_entries(self, stored, experiment):
+        """Only reservations whose identity and barcode are both absent from Storage."""
+        ids = {r['id'] for r in stored}
+        bits = {r['bits'] for r in stored}
+        sites = {frozenset(r['on_sites']) for r in stored}
+        return [r for r in self.entries if r['experiment'] == experiment and not r.get('released')
+                and r['id'] not in ids and r['bits'] not in bits and frozenset(r['on_sites']) not in sites]
+
+    def release_unstored(self, stored, experiment):
+        entries = self.unstored_entries(stored, experiment)
+        if not entries:
+            return 0
+        before = deepcopy(self.state)
+        for entry in entries:
+            entry['released'] = True
+        self.state['events'].append(dict(action='release_unstored', time=now(), experiment=experiment,
+                                         ids=[entry['id'] for entry in entries]))
+        try:
+            self.save()
+        except OSError:
+            self.state = before
+            raise
+        return len(entries)
 
     def reserve(self, records, check=True):
         records = list(records)
@@ -148,6 +269,8 @@ class BarcodeRegistry:
                 if not entry.get('released'):
                     records.append(record(entry['schema'], entry['bit_count'], entry['fractions'], experiment,
                         entry['id'], entry['run_name'], entry['destination_plate_name'], entry['destination_wells'], entry.get('origin','import')))
+                    if entry.get('replicate_of'):
+                        records[-1]['replicate_of'] = entry['replicate_of']
         elif payload.get('format') == 'origami-rgb-image-v2':
             runs = {run['run_name']: run for run in payload.get('runs', [])}
             for design in payload['designs']:

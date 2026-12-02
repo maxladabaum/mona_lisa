@@ -92,7 +92,7 @@ def test_rgb_storage_blocks_manual_duplicate_and_unused_code_stores(app,tmp_path
         app.generate(Mock(),Mock());error.assert_called_once()
     assert not app.last_picklist
     guard.select_unused()
-    assert guard.check_manual()['bits']=='000001'
+    assert guard.check_manual()['bits'] not in {r['bits'] for r in guard.registry.entries}
     assert view.variables['U-Apt_H09-03_R1'].get() # Existing image selections remain.
     app.destination_wells.set('B01');app.desired.set('100,50,10,1,12,5')
     with patch('picklist_app.messagebox.showerror') as error, patch('picklist_app.simpledialog.askstring',return_value='Manual unique'):
@@ -125,7 +125,9 @@ def test_fiducial_schema_unused_selection_and_rgb_prepare_collision(app,tmp_path
     schema=default_barcode_schema();schema['always_on_sites']=['H07-12']
     guard.apply_schema(schema,6)
     with pytest.raises(ValueError,match='fiducial'):guard.check_manual()
-    guard.select_unused()
+    # Force a code used by this RGB fixture; random assignment need not collide.
+    with patch('barcode_registry.random.shuffle', new=lambda values: None):
+        guard.assign_unique()
     assert guard.check_manual()['fractions']['H07-12']==1
     guard.registry.reserve([guard.manual_record('reserved')])
     rgb=app.rgb_image_view
@@ -184,8 +186,8 @@ def test_loading_single_family_schema_selects_its_bit_count(app):
     guard=app.barcode_guard
     schema=default_barcode_schema();schema.pop('six_bit')
     guard.apply_schema(schema)
-    assert guard.count.get()=='9'
-    schema=default_barcode_schema();schema.pop('nine_bit')
+    assert guard.count.get()=='7'
+    schema=default_barcode_schema();schema.pop('nine_bit');schema.pop('seven_bit')
     guard.apply_schema(schema)
     assert guard.count.get()=='6'
 
@@ -227,4 +229,4 @@ def test_unused_code_enables_manual_barcode_checks(app):
     assert not guard.enabled.get()
     guard.select_unused()
     assert guard.enabled.get()
-    assert guard.check_manual()['bits'] == '000000'
+    assert len(guard.check_manual()['bits']) == 6

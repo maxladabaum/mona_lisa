@@ -193,6 +193,29 @@ independent decoding experiment. A fresh destination plate does not release
 barcode reservations or change the pool. Barcode compatibility is checked
 before the destination-well picker opens.
 
+Choose **Destination wells / plate** in **Run & Mixing Settings** or **RGB run
+settings**: **384** (default, A01–P24) or **96** (A01–H12). These settings are
+remembered independently. Well validation, automatic allocation, and the plate
+grids use the selected size. **Max well volume** remains a separate volume limit.
+
+RGB preparation fills additional destination plates automatically when a batch
+needs more wells than fit on one plate. For example, 108 unique origami that each
+need one well use 96 wells on the first 96-well plate and 12 on the second.
+Designs needing multiple wells stay together on one plate, so a plate can hold
+fewer than 96 designs. Existing usage and stored reservations are respected on
+every plate. Names advance from `Destination[1]` to `Destination[2]`, etc.; a
+custom name such as `RGB plate` continues as `RGB plate [2]`. Starting-well
+restrictions apply to the first plate. The well picker opens once per plate;
+cancelling any picker leaves usage and storage unchanged.
+
+Multi-plate image batches export `picklist_plate_001.csv`,
+`picklist_plate_002.csv`, etc. Each CSV targets one physical plate and contains
+at most its selected number of destination wells. `image_manifest.json` maps
+each file to its plate and designs. Single-plate batches retain
+`picklist_combined.csv`; individual design picklists and mixing recipes are
+always retained. Storage exports also separate picklists by plate and include
+`destination_plates.json` when multiple plates are exported.
+
 ## Workflow
 
 **Run & Mixing Settings** starts greyed out. Select replacements and click the
@@ -237,27 +260,73 @@ you click **Make Picklist** and pass the check.
    names, and mixing inputs.
 5. Click **Generate Preview**. This calculates the picklist and mixing recipe
    without writing files, recording destination usage, or advancing wells.
-6. Open **Destination Plate** to see the 16×24 plate map. Previously used wells,
+6. Open **Destination Plate** to see all recorded and stored plates in the list
+   on the left, including overflow plates. Each row shows the plate name, format,
+   and number of occupied wells (recorded usage plus stored reservations).
+   Select a plate to inspect its map without changing the destination in
+   Run & Mixing Settings. New plates appear automatically when runs are stored.
+   Enable **Show all plates** above the list to display every plate map together
+   in a scrollable grid. Maps arrange into columns when there is enough room.
+   Single-click and double-click work on every map; the shared diagram below
+   shows the selected well. Disable the option to return to the selected plate's
+   full map and label editor.
+   Use **Plate format** to toggle between **96 wells** (8×12) and **384 wells** (16×24).
+   Other stored plates initially use their saved format; format overrides for those
+   views last for the current session. For the destination currently configured in
+   Run & Mixing Settings, the format remains shared and saved across launches.
+   **Start fresh plate** clears the selected plate. Switching views preserves recorded well usage. Previously used wells,
    wells at capacity, and the wells currently entered in Settings have distinct
-   colors. Click any well for its recorded transfer and volume details. Edit its
+   colors. Click any well for its recorded transfer and volume details and the
+   extension diagram from its stored run. Double-click a well to open its saved
+   picklist, initially filtered to that plate and well. If several stored runs
+   share a well, use the run dropdown above the diagram to choose one, then
+   double-click the well or use **Open well picklist**. Wells without a stored
+   run show an empty-state message. Drag the divider to resize the diagram.
+   Edit its
    **Label** and **Used** checkbox, then click **Save well**. Uncheck **Used** to
    clear that well's recorded transfers and make it available again (for example,
    after deleting an unused picklist). Labels are saved per plate; a blank label
    shows the well address. Long labels are shortened on the map and shown in full
    in the editor. Labels do not change well addresses in generated picklists.
+   To remove a plate, select it and click **Delete plate…**, then confirm.
+   This removes its map, labels, recorded usage, and stored-run well reservations.
+   Stored runs, barcode reservations, and exported files are kept. Deleted plates
+   remain absent from both views after restarting. Saving or storing a new
+   synthesis to the same plate name adds it back.
 7. Review the previews under **Results**. Choose **Save picklist + recipe** to
    write the individual CSV files, or choose **Send to storage** and enter a run
    name without writing those individual files. Either action records the
    destination usage and advances the wells once. You can subsequently use the
    other action on the same preview without recording the transfers twice.
-8. In **Storage**, select individual runs (Command/Ctrl-click for multiple), or
+8. In **Storage**, click a row to see its saved extension diagram below the table.
+   Choose an **Extension panel** for runs with multiple sets, including biotin.
+   Filled sites show selected extensions; brightness reflects replacement percentage.
+   Hover over a site for its sequence, percentage, and target concentration.
+   Amber and purple outlines mark barcode bits and fiducials. Drag the divider
+   above the diagram to resize it. Double-click a row to open its saved picklist
+   and recipe.
+   Select individual runs (Command/Ctrl-click for multiple), or
    click **Select all**, then click **Generate combined picklist + recipe**. The
-   transfer rows are concatenated into one large picklist, while each run keeps
+   transfer rows are concatenated into one picklist per destination plate, while each run keeps
    its own mixing-recipe CSV with the run name in its filename. Volumes are not
    summed across runs. These files are written directly to **Generated output
    root** in Settings, alongside selections PDFs. Re-exporting replaces files
    with matching names in that folder.
    Runs that reuse the same destination plate and well cannot be combined.
+   Every combined export also writes **storage_manifest.json** and
+   **barcode_run_map.csv**. The JSON preserves each selected run's name and ID,
+   barcode as a string (including leading zeros), barcode schema and pool,
+   destination plate/wells, saved selection percentages, synthesis settings,
+   and links to its picklist and recipe files. RGB runs also retain their saved
+   image-design metadata. The CSV provides one row per run/well with its run
+   name, barcode, plate, and output filenames. Runs without saved barcode data
+   are explicitly marked in the JSON and have blank barcode fields in the CSV.
+   Re-exporting replaces these manifests with the current selected runs and
+   their current barcodes, including any re-randomized assignments.
+   Both files report the total picklist volume delivered into each destination
+   well in nL and µL. The JSON also includes totals per run and per plate.
+   These totals sum the exported transfers only; separately added mixing
+   reagents and any pre-existing well contents are not included.
 9. Use **Generate selections PDF** in Storage to create one large PDF for the
    selected runs. Every named run starts on a new page and includes all of its
    selected replacement panels. **Select all** includes every stored run. The
@@ -267,6 +336,96 @@ you click **Make Picklist** and pass the check.
 10. Individual CSV paths are shown in Settings; after a combined generation,
    the Storage tab reports its output folder and a confirmation shows the
     full path.
+
+### Copy and paste stored runs
+
+In **Storage**, select one or more rows and click **Copy selected**, then
+**Paste at new wells…**. With the table focused, ⌘C/⌘V on Mac or Ctrl+C/Ctrl+V
+on Windows/Linux perform the same actions. The copied rows stay in the app's
+clipboard until another copy or until the app closes, so you can paste repeatedly.
+
+For existing 8-bit runs, select rows and click **Re-randomize barcodes…** to
+replace their barcodes in place using the full 256-code pool. Selected rows'
+old codes return to the pool; unselected runs and other active reservations
+remain protected. Random reassignment can choose a row's previous code again.
+The app rebuilds picklists, recipes, diagrams, and plate usage while preserving
+other replacement percentages and keeping biotin/fiducials ON. Transfers must
+fit within the existing wells; if the proposed codes need more space, nothing
+is changed and you can try again or use copy/paste for new wells.
+After confirmation, a backup of Storage, plate usage, and the registry is saved
+under `rerandomize_backups` beside the state files. Repeated reassignment replaces
+the selected reservations instead of accumulating unused reservations. Export
+new picklists after reassignment; previously exported files are unchanged.
+Progress windows show the current run and completed-row count while preparing
+barcodes, then backup and save progress after confirmation. The work runs in
+the background so the window stays responsive. Wait for it to finish before
+closing the app or starting another reassignment.
+
+Paste opens a destination dialog, defaulting to the first copied run's plate
+and plate size. Choose a plate name, **96** or **384**, and a starting well.
+The following picker lets you assign wells automatically or manually. Occupied
+and reserved wells, including the originals' wells, are unavailable. Batches
+continue onto additional named plates when necessary, keeping each run's wells
+together. Cancelling any dialog leaves Storage and plate usage unchanged.
+
+Each pasted row is an independent stored run with a unique ID and a name such
+as `Sample (copy)` or `Sample (copy 2)`, with a freshly assigned barcode. Image
+and non-barcode replacement patterns are preserved. Barcode transfers, mixing
+recipes, and required wells are recalculated from the saved synthesis inputs.
+Destination plate/well fields are rewritten throughout the picklist. The original rows and
+their saved files stay unchanged; export the copied rows from Storage to create
+their new CSVs. Pasted destinations are recorded and reserved immediately.
+
+Use the **Replacement %** dropdown in the paste dialog to choose a new
+replacement fraction for the selected sites in every copied run. The available
+levels use the same calculation as Replacements, based on each stored site's
+original/replacement source volumes and saved minimum transfer and droplet
+increment. Barcode bits, fiducials, and biotin staples are excluded from this
+percentage change and its available-level calculation. Biotin staples are always
+100% in pasted runs, including when copying an older row with partial biotin.
+**Keep original** preserves the other sites' existing percentages, including mixed percentages. If no
+common editable level is available, only **Keep original** is offered.
+The original and replacement staple volumes are both recalculated using the
+saved targets and stock concentrations. Mixing recipes and the number of
+destination wells are recalculated too. The original final synthesis volume,
+minimum transfer, transfer increment, and maximum well volume remain in effect.
+Percentages requiring incompatible droplet volumes or an infeasible recipe are
+rejected before any copied runs or reservations are saved.
+
+The percentage override leaves barcode sites binary and alignment sites ON;
+the fresh barcode assignment determines the new bits. For RGB runs, the override changes
+only image replacement sites selected in the original run; originally off image
+sites and the mandatory D-Biotin additions stay unchanged. Changed copies retain
+their image-site metadata with updated fractions and transfer volumes, but drop
+predictions calculated for the original intensities. A site changed to 0% can
+be changed back on in a later copy.
+
+Newly generated runs save the source details and mixing inputs needed for these
+edits, so later changes to source CSVs or live app settings do not affect them.
+Older stored runs without complete saved synthesis inputs and barcode ON/OFF
+sources must be generated and stored again before pasting. The app rejects an
+incomplete copy instead of retaining its old barcode or guessing transfers.
+
+All pasted runs receive codes unique across every barcode in Storage, regardless
+of experiment name, and across the other copies in the batch. Active registry
+reservations in the original experiment are also respected. Each copy's barcode
+is chosen randomly from the available codes, rather than in numeric order. A new manual run
+without an assigned barcode saves the configured barcode schema/source so that
+its copies can receive codes. RGB copies retain their original image geometry,
+colors and image-site fractions, while updating their bits, barcode code,
+selection report and source transfers. Even-parity layouts keep even parity.
+The **Barcode** column in Storage displays the actual assigned code.
+
+The entire paste is checked before saving. If no unused codes remain, no copies
+or reservations are saved. The error reports how many copies could fit and
+separates codes blocked by Storage/clipboard, older pool reservations, and the
+pending batch. Removing a copy from
+Storage does not release its recorded destination usage or barcode reservation.
+In **Replacements → Registry…**, enable **Show only active reservations absent
+from Storage** to review older runs. **Release reservations absent from Storage…**
+can release them together after confirmation. Release them only when those
+samples no longer need barcode protection in that pool. The operation keeps
+Storage codes protected and retains released records in the audit log.
 
 ### Custom logical-bit encodings
 
@@ -348,7 +507,7 @@ are not represented by the current inputs.
 - `destination_plate_state.example.json` — clean, unused plate-state example
 - `storage_state.example.json` — clean persistent-storage example
 - `config.json` — local user defaults and recent-run metadata, created at runtime
-- `destination_plate_state.json` — local 384-well state, created at runtime
+- `destination_plate_state.json` — local destination-well usage, created at runtime
 - `storage_state.json` — local stored-run queue, created at runtime
 - `replacement_sheets/` — all bundled source/replacement CSV files
 - `launch.command` / `launch.bat` / `launch.sh` — platform launchers
@@ -418,25 +577,21 @@ its before/after panels remain active when enabled; only alignment uncertainty
 is omitted. Exported metadata records the limitation. Tile designs remain
 available for preparation and export.
 
-Open **7. RGB Image** and type **Barcode bits** (a whole number from **2 to 48**),
-then press Enter or leave the field to apply it. Match the number of Digital bit
-groups in your schema. The upper limit is the 48 physical barcode sites.
-The encoding dropdown offers fixed-color and joint-color rectangular tile schemes
-from the available code capacity, within the existing 128-position production
-limit. Shift schemes are excluded from this dropdown; saved shift schemes remain
-readable. Fixed-color codes reserve two bits for color; joint codes allow
-up to `floor(2^bits / 3)` positions. Existing 6-, 7-, and 9-bit schemes retain
-their identifiers and layouts. New bit counts distribute the barcode region
-across the requested bits by default; edit the template to customize these sites.
-For more than 16 bits, exported geometry reports `reserved_code_count` and
-sets `reserved_codes` to null rather than enumerating the unused code space. Encoding schemes and
-tile counts are restricted to that bit count; choosing a tile count never
-silently increases it. Applying a visual template selects its bit count.
-The saved scheme restores the matching bit count on the next launch.
-Then set **Tiles per color** (up to 21 with six bits, 42 with seven bits,
-or 128 with nine bits). Each tile
-uses one red, green, and blue design, so 4 tiles produce 12 runs and 16 tiles
-produce 48 runs. A 6×6 grid has 36 tiles per color and produces 108 runs. **Grid (columns × rows)** selects the rectangular arrangement.
+Open **7. RGB Image** and choose **Barcode bits**: **4, 5, 6, 7, or 8**.
+The selection applies immediately and stays synchronized with Replacements.
+Schema and visual-template imports must use one of these supported counts.
+Counts below 4 and above 8 cannot be selected, imported for new designs, or
+used when pasting new syntheses. Historical barcode records remain readable.
+Unsupported saved selections reopen with a supported count.
+
+The encoding dropdown offers fixed-color and joint-color rectangular tile schemes.
+Fixed-color codes reserve two bits for color; joint codes allow
+up to `floor(2^bits / 3)` positions. Tile counts never silently increase the bit
+count. The maximum tiles per color are 5, 10, 21, 42, and 85 for 4–8 bits,
+respectively. Each tile uses one red, green, and blue design, so 4 tiles produce
+12 runs and 16 tiles produce 48 runs. **Grid (columns × rows)** selects the
+rectangular arrangement. Shift schemes are excluded from this dropdown;
+saved shift schemes within the supported bit range remain readable.
 Each encoding choice shows estimated usable pixels, total RGB pixels, sampling
 dimensions, and run count. The selected layout repeats these counts beneath the
 controls. Each RGB pixel is counted once, not three times for its color channels.
@@ -454,11 +609,11 @@ the selected layout is remembered across launches. The original color bits are
 preserved in six-bit layouts. Seven-bit schemes use a joint color/tile codebook. For 6×6, codes 0–35 are red, 36–71 green, and 72–107 blue;
 within each color, tiles run left to right, then top to bottom. All seven bits
 encode the combined identity; none are reserved as fixed color bits. Existing
-nine-bit layouts remain available and saved layouts keep their original encoding.
-For 43–128 tiles, select nine-bit barcodes first: two color bits plus seven tile
-position bits. Every rectangular factorization of the selected count is available.
-At 128 tiles per color, the default grid is 16×8 with 384 RGB runs. A 384-well
-plate can hold that batch only when each run fits in one destination well.
+layouts within the supported range keep their original encoding.
+For 43–85 tiles, select eight-bit barcodes and a joint-code layout. Every
+rectangular factorization of the selected count is available. At 85 tiles per
+color, the batch has 255 RGB runs. On 96-well plates, one well per run requires
+three plates and three plate picklists.
 A seven-bit template applied to a direct tile layout automatically switches it
 to the matching seven-bit joint scheme.
 
@@ -472,7 +627,7 @@ Click **Apply to RGB Image** in the Templates tab when ready. You can also use
 
 Keep an **8-row × 12-column** physical grid: template **R1–R8** map to
 **H01,H03,…,H15**, and **C1–C12** map directly to physical **01–12** even though
-the display mirrors the columns. Use exactly six, seven, or nine digital groups, matching
+the display mirrors the columns. Use 4–8 digital groups, matching
 the selected RGB scheme. Numbered Bit labels preserve ordering after edits;
 legacy schemas with entirely unnumbered labels use their logical-bit list order.
 Template bit ON/OFF checkboxes are preview choices; the RGB encoding determines
@@ -489,16 +644,40 @@ edit the JSON and use **Load schema…** to apply it. **Reset to standard** rest
 the original mapping. A complete starting file is `barcode_schema.example.json`.
 The schema is stored in configuration and copied into image manifests; reports
 include the selected bit-to-site mapping. Applying a schema invalidates prepared
-runs and updates previews, comparisons, and subsequent picklists. Manual color
-tab barcodes remain separate from this RGB setting.
+runs and updates previews, comparisons, and subsequent picklists. **RGB Image and
+Replacements share the bit count, bit-to-site mapping, and permanent fiducials.**
+Changes in either tab update the other. Each bit count remembers its own layout
+and RGB canvas, so switching counts preserves previously configured lower-bit
+layouts. Existing configurations use the RGB layout when reconciling the two tabs.
 
-The JSON has `version: 1`, a `name`, and `six_bit` and/or `nine_bit` arrays.
-Each array contains exactly six or nine entries of the form
+The standard **8-bit** layout uses two physical sites per bit:
+
+| Bit | Column | H positions |
+|---|---|---|
+| 1 | 11 | H01, H03 |
+| 2 | 11 | H13, H15 |
+| 3 | 10 | H07, H09 |
+| 4 | 09 | H01, H03 |
+| 5 | 09 | H13, H15 |
+| 6 | 08 | H07, H09 |
+| 7 | 07 | H01, H03 |
+| 8 | 07 | H13, H15 |
+
+Its three permanent fiducial pairs are **H07/H09 in column 12** and
+**H01/H03 plus H13/H15 in column 01**. The column-12 corners are unused.
+RGB uses columns **06–02** for image pixels in this layout; column 01 is
+reserved for fiducials. The previous generated 8-bit layout is migrated
+automatically; explicitly customized 8-bit layouts are retained.
+
+The JSON has `version: 1`, a `name`, and bit-mapping arrays: `six_bit`, `seven_bit`,
+`bits_4`, `bits_5`, or `bits_8`. Legacy files may also contain unused `nine_bit`
+mappings, but nine bits cannot be selected for new runs. Each active array contains
+exactly that many entries of the form
 `{"bit": 1, "sites": ["H01-11", "H03-11", "H05-11"]}`.
 `H01-11` identifies the H01 position on displayed row 11. A bit can use one or
 more sites; every assigned site follows that bit's binary 0%/100% state.
 Use H01, H03, H05, H07, H09, H11, H13, or H15 with rows 07–12. Sites cannot be
-repeated within a six-bit or nine-bit mapping. Omitted families use their standard
+repeated within a bit mapping. Omitted families use their standard
 mapping. Unknown fields, incomplete bit lists, and analog-row sites are rejected.
 
 Permanent fiducials are specified with an optional **`always_on_sites`** list:
@@ -516,13 +695,12 @@ them in the origami preview. They appear in picklists and export metadata but
 are excluded from the analog-image Gaussian prediction, like barcode sites.
 
 Fiducials must not overlap a barcode site in the selected encoding family.
-A six-bit layout is not checked against the unused nine-bit mapping (or vice
-versa). Switching to a family with an actual conflict is rejected while retaining
-the current layout. They may use
+A selected layout is not checked against unused bit mappings. Conflicting custom layouts can be previewed but cannot be prepared. They may use
 unused sites on rows 12–07, or sites on excluded analog rows 06–01. For example,
 exclude analog row 01 before loading a schema containing `H01-01`. The app
-prevents re-enabling a reserved analog row until those fiducials are removed.
-The default schema has no permanent sites, and older schemas remain valid.
+rejects preparation if an active analog row overlaps a fiducial.
+The standard 8-bit schema includes the fiducials above; other standard layouts
+have no permanent sites. Older custom schemas remain valid.
 
 The standard six-bit mapping is:
 
@@ -777,7 +955,7 @@ capacity. Preparation validates all picklists and recipes before changing storag
 or plate usage.
 Changing image, fit, volumes, source sheets, or run settings invalidates a
 prepared batch and requires preparation again.
-Choose **Assign manually** to click wells on a 384-well destination plate. Each
+Choose **Assign manually** to click wells on the selected 96- or 384-well destination plate. Each
 click assigns the next run well; the popup shows the run name and numbers selected
 wells in assignment order. Occupied wells are unavailable. Hover over a selected
 well to review its run, click it again to remove it, or use **Undo last** /
@@ -796,7 +974,7 @@ image batch saved, and remains available after saving the full image batch.
 
 The full image batch contains:
 
-- A combined Echo picklist, plus one picklist and mixing recipe per design.
+- One Echo picklist per destination plate, plus one picklist and mixing recipe per design.
 - `pixel_assignments.csv` with every pixel/channel/site/shift and its volumes.
 - `image_manifest.json` with geometry, bit definitions, RGB arrays, settings,
   the selected scheme and full codebook, per-site percentages, and destination assignments.
@@ -841,7 +1019,7 @@ retains the equal-abundance, equal-channel-brightness assumptions of the preview
 
 With optimization enabled, **Compare original schemes** compares the optimized
 reconstructions and reports each scheme's before/after error. Optimization runs
-independently for every scheme, including the nine-bit and four-quadrant options.
+independently for every scheme, including supported four-quadrant options.
 The popup follows the RGB tab's image, fit, rotation, base transfer volume,
 per-color plate defaults, FWHM, exposure, linear-light processing, signal
 normalization, canvas brightness compensation, and alignment settings. Its summary
@@ -925,23 +1103,11 @@ its raw density NPZ, and the expected alignment reconstruction in the existing
 a new example invalidates a previously prepared batch so its saved metadata and
 preview remain consistent.
 
-### Comparing nine-bit image schemes
+### Comparing supported image schemes
 
-The RGB Image scheme selector and **Compare original schemes** include the original four
-single-field six-bit options, their four quadrant variants, and three nine-bit options. Scroll the comparison horizontally:
-
-| Nine-bit scheme | Bits | Image sampling grid | Designs |
-| --- | --- | --- | --- |
-| Fixed 16×8 | 2 color + 4 X + 3 Y | 96×64 | 384 |
-| Joint 18×9 | Joint color and XY code | 108×72 | 486 |
-| Parity 8×8 | 2 color + 3 X + 3 Y + even parity | 48×64 | 192 |
-
-Nine-bit layouts use two staples per bit: bits 1–3 are H01/H03 at C12/C10/C08,
-bits 4–6 are H07/H09 at C11/C09/C07, and bits 7–9 are H13/H15 at C12/C10/C08.
-Bit 9 in the parity scheme is chosen so the total number of on bits is even.
-This detects every single-bit flip but does not correct it. The comparison does
-not simulate barcode decoding errors or automatically allocate corner fiducials.
-Fiducials must be reserved independently of switchable barcode sites.
+**Compare original schemes** includes only layouts with 4–8 barcode bits.
+Unsupported nine-bit layouts are no longer offered. The main bit selector and
+schema/template imports enforce the same limit.
 
 Cards report bit count, staples per bit, parity, physical sampling pitch, and
 minimum destination-well count. Alignment-enabled comparisons also report total
@@ -950,15 +1116,13 @@ design weight are the default brightness convention. More designs still imply
 more observed origami at the chosen count per design; brightness weighting does
 not change that observation budget or physically change mixture volumes. Compare clipping and optimized
 errors accordingly. Finer sampling does not override Gaussian width or alignment
-uncertainty. Nine-bit options work with Gaussian and alignment optimization;
-large alignment problems avoid constructing a full quadratic-size Hessian.
+uncertainty. Large alignment problems avoid constructing a full quadratic-size Hessian.
 
-All schemes can be previewed regardless of plate capacity. Batch preparation still
-requires enough unused wells on the selected destination plate and rejects an
-oversized batch before recording transfers. The 486-design scheme cannot fit on
-one 384-well plate even at one well per design; other schemes can also exceed
-capacity depending on transfer volumes. Multi-plate batch allocation is not added
-by this comparison feature.
+All schemes can be previewed regardless of plate capacity. Batch preparation
+continues onto additional destination plates when needed, respecting the
+selected 96- or 384-well format. A single design must fit on one plate; its wells
+are kept together for pooling. All recipes and assignments are validated before
+recording transfers.
 
 
 ### Linear-light processing and comparable brightness
@@ -1111,7 +1275,7 @@ Choose one there, or click **Use this layout** beside a comparison row, to use i
 for design inspection, run preparation, picklist export, and storage. Selecting a
 layout uses the main tab's FWHM. Rendering the comparison alone does not change
 the active assignments or Gaussian width. **Compare original schemes** retains
-the original six-/nine-bit comparison; **Compare tiling & FWHM** shows the new
+the supported original-scheme comparison; **Compare tiling & FWHM** shows the new
 allocation matrix.
 
 ### Exhaustive PDF report
@@ -1339,9 +1503,9 @@ by default and remembers your choice. Leave it off for unrestricted manual
 designs: no bit/fiducial checks or barcode reservations are applied. RGB barcode
 protection remains active independently.
 
-**Replacements → Barcode collision protection** loads a barcode/fiducial schema
-with **Load schema…** (RGB schema JSON or template logical-bit JSON) or **Use RGB
-schema**. Loading a schema, using the RGB schema, or successfully selecting an
+**Replacements → Barcode assignment & collision protection** loads a barcode/fiducial schema
+with **Load shared schema…** (RGB schema JSON or template logical-bit JSON).
+The schema and bit count stay synchronized with RGB Image. Loading a schema or successfully selecting an
 unused code enables manual barcode protection. You can turn it off again without
 changing your selections. Enter the matching barcode bit count. The **Experiment / pool**
 name is shared with RGB Image; use the same name for all designs that will be
@@ -1351,10 +1515,23 @@ unique.
 The status displays the manual selection’s bit string and **Available**, **Already
 used**, or an invalid-bit/fiducial message. All sites within a bit must be fully
 ON or fully OFF; schema fiducials must be fully ON. Checks include PAINT selections
-across all replacement tabs. **Select an unused code + fiducials** applies a free
-code to the chosen source tab, replacing only schema-controlled selections and
-preserving other image-site selections. Six bits provide 64 combinations; nine
-provide 512. Exhaustion is reported rather than reusing a reserved code.
+across all replacement tabs. **Assign unique barcode** applies a free
+random code to the chosen source tab, replacing only schema-controlled selections and
+preserving other image-site selections. Six bits provide 64 combinations; eight
+provide 256. Click the button repeatedly to try different random available codes;
+each click excludes the currently displayed code. Previewed codes are not reserved.
+The chosen code is retained during automatic preparation while it remains available.
+If no alternative remains, the current selection is kept and a message explains why.
+Exhaustion is reported rather than reusing a reserved code.
+
+Enable **Assign a unique barcode automatically when preparing a run** to assign
+a random available code when using **Make Picklist** or generating a preview. This also enables
+manual barcode protection and is remembered across launches. A code remains
+available to its preview until saved/stored; subsequent runs choose another
+unused code at random. Both the button and automatic preparation avoid every assigned
+barcode in Storage, including other experiments, and active reservations in
+the current experiment. Physical bit patterns are checked as well as bit strings
+so reordering groups cannot hide a collision. Choose 4–8 bits to match the schema.
 
 RGB preparation and barcode-enabled manual picklist generation reject reserved codes. Saving or
 storing either workflow rechecks and reserves its codes; recipe-only export does
@@ -1371,8 +1548,9 @@ if it contains collisions; subsequent checks report those reservations.
 
 **Registry…** lists reservations with run, code, destination plate/wells, origin,
 and release state. **Export registry…** writes a portable log. **Release selected
-reservation…** explicitly permits reuse after confirmation and retains an audit
-event. Deleting a stored run or starting a fresh destination plate does not release
+reservation…** releases its registry reservation after confirmation and retains an audit
+event. A code still present in Storage remains unavailable for new assignments.
+Deleting a stored run or starting a fresh destination plate does not release
 its barcode. Local reservations and release history persist in
 `barcode_registry.json` beside `storage_state.json`.
 

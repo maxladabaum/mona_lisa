@@ -1,0 +1,20 @@
+Component,Source plate,Source well,Per reaction (uL),For 256 reactions (uL)
+Scaffold,,,0.25,64.00
+10X TE,,,3.7075,949.1200
+Mg (100 mM),,,6,1536
+Na (100 mM),,,2.5,640.0
+DI Water,,,24.6425,6308.4800
+Fiducial — U-Apt_H01-01_R1,SourcePlate7[7],B2,0.125,32
+Fiducial — U-Apt_H03-01_R1,SourcePlate7[7],C2,0.125,32
+Fiducial — U-Apt_H07-12_R1,SourcePlate7[7],G23,0.125,32
+Fiducial — U-Apt_H09-12_R1,SourcePlate7[7],I23,0.125,32
+Fiducial — U-Apt_H13-01_R1,SourcePlate7[7],M2,0.125,32
+Fiducial — U-Apt_H15-01_R1,SourcePlate7[7],O2,0.125,32
+Biotin — D-Biotin_H01-01,SourcePlate8[8],P17,0.125,32
+Biotin — D-Biotin_H01-05,SourcePlate8[8],P18,0.125,32
+Biotin — D-Biotin_H01-08,SourcePlate8[8],P19,0.125,32
+Biotin — D-Biotin_H01-12,SourcePlate8[8],P20,0.125,32
+Biotin — D-Biotin_H15-01,SourcePlate8[8],P21,0.125,32
+Biotin — D-Biotin_H15-05,SourcePlate8[8],P22,0.125,32
+Biotin — D-Biotin_H15-08,SourcePlate8[8],P23,0.125,32
+Biotin — D-Biotin_H15-12,SourcePlate8[8],P24,0.125,32

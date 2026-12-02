@@ -1,0 +1,197 @@
+Source plate,Source well,Role,Staple,Origami count,Transfer volumes (nL),Sample comments
+SourcePlate7[7],B2,Fiducial (always ON) ,U-Apt_H01-01_R1 ,256,125.0,Role: Fiducial (always ON) | Tab: LowConc PAINT R1 | Panel: U-Apt R1 | Staple: U-Apt_H01-01_R1 | Sequence: CAGGAGGTTCAGAACCGCCACCCTCGCCGACATTTCCTCCTCCTCCTCCTCCT
+SourcePlate7[7],C2,Fiducial (always ON) ,U-Apt_H03-01_R1 ,256,125.0,Role: Fiducial (always ON) | Tab: LowConc PAINT R1 | Panel: U-Apt R1 | Staple: U-Apt_H03-01_R1 | Sequence: CACCCTCACCACCACCAGAGCCGCACCGTACTTTTCCTCCTCCTCCTCCTCCT
+SourcePlate7[7],G23,Fiducial (always ON) ,U-Apt_H07-12_R1 ,256,125.0,Role: Fiducial (always ON) | Tab: LowConc PAINT R1 | Panel: U-Apt R1 | Staple: U-Apt_H07-12_R1 | Sequence: GAAAGGGGCAGGCAAAGCGCCATTCAAAAACATTTCCTCCTCCTCCTCCTCCT
+SourcePlate7[7],I23,Fiducial (always ON) ,U-Apt_H09-12_R1 ,256,125.0,Role: Fiducial (always ON) | Tab: LowConc PAINT R1 | Panel: U-Apt R1 | Staple: U-Apt_H09-12_R1 | Sequence: CATCCTCAAGGGTAAAGTTAAACGCAGCTGGCTTTCCTCCTCCTCCTCCTCCT
+SourcePlate7[7],M2,Fiducial (always ON) ,U-Apt_H13-01_R1 ,256,125.0,Role: Fiducial (always ON) | Tab: LowConc PAINT R1 | Panel: U-Apt R1 | Staple: U-Apt_H13-01_R1 | Sequence: TTCATCAAGAATAATGGAAGGGTTATAGCTTATTTCCTCCTCCTCCTCCTCCT
+SourcePlate7[7],O2,Fiducial (always ON) ,U-Apt_H15-01_R1 ,256,125.0,Role: Fiducial (always ON) | Tab: LowConc PAINT R1 | Panel: U-Apt R1 | Staple: U-Apt_H15-01_R1 | Sequence: ATTAAAAACAGAGGTGAGGCGGTCGATGGCAATTTCCTCCTCCTCCTCCTCCT
+SourcePlate8[8],A01,Base staple,,256,25.0,Tab: Base | Sequence: TTT TTA TAA CCG ATA TAT TCA ACC ATC GCC CAC GCT TTT T
+SourcePlate8[8],A09,Base staple,,256,25.0,Tab: Base | Sequence: ATG TTT AAC AAA CGG CGG ATT GCA ACA TTA
+SourcePlate8[8],A11,Base staple,,256,25.0,Tab: Base | Sequence: GAG GTG GAG TGC ATC TGC CAG TTT TTT AAC CA
+SourcePlate8[8],A13,Base staple,,256,25.0,Tab: Base | Sequence: TGG GTA ACG CTT TCC GGC ACC GCT TAA ATT GT
+SourcePlate8[8],A15,Base staple,,256,25.0,Tab: Base | Sequence: ATT TAA CAA TTC GCC TGA TTG CTT TTT ACA AA
+SourcePlate8[8],A16,Base staple,,256,25.0,Tab: Base | Sequence: CAG TTG AGG GCG CCA GGG TGG TTT ATA GCC CG
+SourcePlate8[8],B02,Base staple,,256,25.0,Tab: Base | Sequence: TTT TTC CAG AAT GCG GCG GGT CTG TGG TGC TGC GGT TTT T
+SourcePlate8[8],B03,Base staple,,256,25.0,Tab: Base | Sequence: TTT GAG GAA TAT CTT TAG GAG CAC TGA AAT GGA TTA TT
+SourcePlate8[8],B06,Base staple,,256,25.0,Tab: Base | Sequence: CAT TAT CAA TCA CCT TGC TGA ACG AAA GCG TAA GAA TA
+SourcePlate8[8],B07,Base staple,,256,25.0,Tab: Base | Sequence: GAA GGA GCT GAG AGC CAG CAG CAA TTT TTG AAT GGC TAT T
+SourcePlate8[8],B09,Base staple,,256,25.0,Tab: Base | Sequence: CGA TGG CCC GGA ACC CTA AAG GGA AGC AAT ACT TCT TTG A
+SourcePlate8[8],B12,Base staple,,256,25.0,Tab: Base | Sequence: AGA TAG GGC TAG GGC GCT GGC AAG ACA GGA ACG GTA CGC C
+SourcePlate8[8],B13,Base staple,,256,25.0,Tab: Base | Sequence: AAA ATC CCG CGT AAC CAC CAC ACT AAA CAG GAG GCC G
+SourcePlate8[8],B15,Base staple,,256,25.0,Tab: Base | Sequence: ACA TAG CGA GAA CCT ACC ATA TCA TTC CTG AT
+SourcePlate8[8],C01,Base staple,,256,25.0,Tab: Base | Sequence: TTT TTT CAG AAC CGC CAC CCT TAG TAC CGC CAC CCT TTT T
+SourcePlate8[8],C03,Base staple,,256,25.0,Tab: Base | Sequence: AGC CCT TTT AAG CCC AAT AAT AAG CAA ATC
+SourcePlate8[8],C04,Base staple,,256,25.0,Tab: Base | Sequence: AAC AAA GTA ATA TCA GAG AGA TAA TCT AAG AA
+SourcePlate8[8],C05,Base staple,,256,25.0,Tab: Base | Sequence: GCA ATA ATC CTG AAC AAA GTC AGA CCG ACT TG
+SourcePlate8[8],C06,Base staple,,256,25.0,Tab: Base | Sequence: CAT GAT TAA GCG CAT TAG ACG GGA AGA TTA
+SourcePlate8[8],C07,Base staple,,256,25.0,Tab: Base | Sequence: AGC AAA CGC CTT TAC AGA GAG AAT ATT TTA TC
+SourcePlate8[8],C08,Base staple,,256,25.0,Tab: Base | Sequence: GCA ACA TAT TTT GTT TAA CGT CAA GCG TCT TT
+SourcePlate8[8],C09,Base staple,,256,25.0,Tab: Base | Sequence: GCT TTC ATA CCG TAA TGG GAT AGG ACA ATC GG
+SourcePlate8[8],C10,Base staple,,256,25.0,Tab: Base | Sequence: AAA TAA TGG GCG CAT CGT AAC CGC CGC CAC
+SourcePlate8[8],C12,Base staple,,256,25.0,Tab: Base | Sequence: TTA AAA TTG ATC GCA CTC CAG CCA GCC AGG GT
+SourcePlate8[8],C13,Base staple,,256,25.0,Tab: Base | Sequence: AAA TAT TTC TGG TGC CGG AAA CGA TGT GCT
+SourcePlate8[8],C19,Base staple,,256,25.0,Tab: Base | Sequence: ACAGATGAACGGTGTAATACCAGT
+SourcePlate8[8],C20,Base staple,,256,25.0,Tab: Base | Sequence: GTAACAAAGCTGCTCAACACCAGA
+SourcePlate8[8],C21,Base staple,,256,25.0,Tab: Base | Sequence: GCTCATTTGAGGGGACGACGACAGACGACGGC
+SourcePlate8[8],C22,Base staple,,256,25.0,Tab: Base | Sequence: AAAAGCCCCGCCATTCAGGCTGCGCTCTTCGC
+SourcePlate8[8],D02,Base staple,,256,25.0,Tab: Base | Sequence: TTT TTT GAC GAG CAC GTA TAG TAC TAT GGT TGC TTT TTT T
+SourcePlate8[8],D03,Base staple,,256,25.0,Tab: Base | Sequence: TTC AGC GGG ACG TTA GTA AAT GAA AAC AGT
+SourcePlate8[8],D05,Base staple,,256,25.0,Tab: Base | Sequence: GAA AAT CTT GTA GCA TTC CAC AGA GGC TGA GA
+SourcePlate8[8],D06,Base staple,,256,25.0,Tab: Base | Sequence: GCC TTT AAG AGT TTC GTC ACC AGA GCG GGG
+SourcePlate8[8],D07,Base staple,,256,25.0,Tab: Base | Sequence: TCG AGG TGA AGC CCA ATA GGA ACC GTG CCG TC
+SourcePlate8[8],D09,Base staple,,256,25.0,Tab: Base | Sequence: TAG AAA GAA TTA CGA GGC ATA GTA CAA CAG GT
+SourcePlate8[8],D11,Base staple,,256,25.0,Tab: Base | Sequence: CAG GAC GTA AAA TAG CGA GAG GCT GAA AGA CT
+SourcePlate8[8],D12,Base staple,,256,25.0,Tab: Base | Sequence: GCG ATT TTT TGC CAG AGG GGG TAA GGA TTG CA
+SourcePlate8[8],D13,Base staple,,256,25.0,Tab: Base | Sequence: TTT CAA CCT GGA TAG CGT CCA ATT ACC CTG
+SourcePlate8[8],E01,Base staple,,256,25.0,Tab: Base | Sequence: TTT TTG AGC CGC CAC CAG AAG AGC CAC CAC CCT CAT TTT T
+SourcePlate8[8],E03,Base staple,,256,25.0,Tab: Base | Sequence: TAA TGC CCG TAA TAA GTT TTA ACC ACC GTA
+SourcePlate8[8],E04,Base staple,,256,25.0,Tab: Base | Sequence: TCT GAA ACT ACA TGG CTT TTG ATG GCC TTT AG
+SourcePlate8[8],E05,Base staple,,256,25.0,Tab: Base | Sequence: CTC CTC AAG TCT CTG AAT TTA CCG TCG GCA TT
+SourcePlate8[8],E06,Base staple,,256,25.0,Tab: Base | Sequence: TTT TGC TCA ATC CTC ATT AAA GCG TTT GCC
+SourcePlate8[8],E07,Base staple,,256,25.0,Tab: Base | Sequence: GAG AGG GTA GAC GAT TGG CCT TGA GAA CCA GA
+SourcePlate8[8],E08,Base staple,,256,25.0,Tab: Base | Sequence: GGT GTA TCC GCC AGC ATT GAC AGG CAG AGC CG
+SourcePlate8[8],E09,Base staple,,256,25.0,Tab: Base | Sequence: CAG GAT TAT TGC TGA ATA TAA TGC AAC GCA AG
+SourcePlate8[8],E10,Base staple,,256,25.0,Tab: Base | Sequence: CGA ACC ATT AAA TAT GCA ACT AGT AAT ACT
+SourcePlate8[8],E11,Base staple,,256,25.0,Tab: Base | Sequence: TCA AAT ATA GTT TCA TTC CAT ATA TAA ATC GG
+SourcePlate8[8],E12,Base staple,,256,25.0,Tab: Base | Sequence: TCA AAA AGT TCT GCG AAC GAG TAG AAT TAA GC
+SourcePlate8[8],E13,Base staple,,256,25.0,Tab: Base | Sequence: ACT ATT AAG ATA CAT TTC GCA AAA ATC ATA
+SourcePlate8[8],E14,Base staple,,256,25.0,Tab: Base | Sequence: GAC CAT AAT TAG CTA TAT TTT CAT TTC TAC TA
+SourcePlate8[8],E15,Base staple,,256,25.0,Tab: Base | Sequence: AAT GGA AAG TAC CTT TTA CAT CGG CCT TTG CC
+SourcePlate8[8],E16,Base staple,,256,25.0,Tab: Base | Sequence: TGC CTG TGA CGG GCA ACA GCT GAA ATC GGC
+SourcePlate8[8],E19,Base staple,,256,25.0,Tab: Base | Sequence: ATGACAACGGTCGCTGAGGCTTGC
+SourcePlate8[8],E20,Base staple,,256,25.0,Tab: Base | Sequence: AAGGCTCCACAGAGGCTTTGAGGA
+SourcePlate8[8],E21,Base staple,,256,25.0,Tab: Base | Sequence: CAGTTACACAAATAAGAAACGATTTAAAAGAA
+SourcePlate8[8],F02,Base staple,,256,25.0,Tab: Base | Sequence: TTT TTT ATG TAC CCC GGT TGC TAG CAT GTC AAT CAT TTT T
+SourcePlate8[8],F03,Base staple,,256,25.0,Tab: Base | Sequence: TAG AAA GGT AAT GCC ACT ACG AAG
+SourcePlate8[8],F04,Base staple,,256,25.0,Tab: Base | Sequence: ATA ATT TTG AGG AAG TTT CCA TT
+SourcePlate8[8],F06,Base staple,,256,25.0,Tab: Base | Sequence: GTT TAT CAA GAC AGC ATC GGA ACG
+SourcePlate8[8],F07,Base staple,,256,25.0,Tab: Base | Sequence: TAA ACA GCC TTT TGC GGG ATC GT
+SourcePlate8[8],F09,Base staple,,256,25.0,Tab: Base | Sequence: TTG AGA TCT GCT CCA TGT TAC T
+SourcePlate8[8],F10,Base staple,,256,25.0,Tab: Base | Sequence: ACA ACA TTC AGA CGG TCA ATC ATA
+SourcePlate8[8],F11,Base staple,,256,25.0,Tab: Base | Sequence: AAA ATC TAC CAA CTT TGA AAG AGG
+SourcePlate8[8],F12,Base staple,,256,25.0,Tab: Base | Sequence: GCT CAT TCA GAC CAG GCG CAT A
+SourcePlate8[8],F13,Base staple,,256,25.0,Tab: Base | Sequence: TTG TGA ATT CAA GAG TAA TCT TGA
+SourcePlate8[8],F14,Base staple,,256,25.0,Tab: Base | Sequence: GCT TGA GAC ATT ACC CAA ATC AAC
+SourcePlate8[8],F15,Base staple,,256,25.0,Tab: Base | Sequence: CAT ACG AGT TGC GCT CAC TGC CCG TAT CAG GG
+SourcePlate8[8],G01,Base staple,,256,25.0,Tab: Base | Sequence: TTT TTT TTA TTT TGT CAC AAA CAC CAC GGA ATA AGT TTT T
+SourcePlate8[8],G08,Base staple,,256,25.0,Tab: Base | Sequence: AAG TAA TTT CAG CTA ATG CAG AAC TAA TTT GC
+SourcePlate8[8],G09,Base staple,,256,25.0,Tab: Base | Sequence: AGG CGC TTC CGT GGT GAA GGG AAC AGC GCC
+SourcePlate8[8],G11,Base staple,,256,25.0,Tab: Base | Sequence: GGT GGT GCT TTC TGC TCA TTT GCC AGC TTT CA
+SourcePlate8[8],G13,Base staple,,256,25.0,Tab: Base | Sequence: GAA CGT CAA AAA AGC CGC ACA GGC GAT TAA GT
+SourcePlate8[8],G16,Base staple,,256,25.0,Tab: Base | Sequence: TGG TTC CGA TTG CCC TTC ACC GCC ACC GGG GG
+SourcePlate8[8],G20,Base staple,,256,25.0,Tab: Base | Sequence: AGAATCAGAGCGGGAGCCCGCCGCGCTTAATGTTTGATGG
+SourcePlate8[8],G21,Base staple,,256,25.0,Tab: Base | Sequence: CGAACGTTTCAATCAATATCTGGTTCTGGCCAACAGAGAT
+SourcePlate8[8],G23,Base staple,,256,25.0,Tab: Base | Sequence: CAAGAGTCAAGGAAGGGAAGAAAGGTTTTTATAATCAGTG
+SourcePlate8[8],H02,Base staple,,256,25.0,Tab: Base | Sequence: TTT TTG CGA TCG GTG CGG GCC AAC TGT TGG GAA GGT TTT T
+SourcePlate8[8],H03,Base staple,,256,25.0,Tab: Base | Sequence: GCA CCA ACC TAA AAC CAA CAG T
+SourcePlate8[8],H04,Base staple,,256,25.0,Tab: Base | Sequence: AAA CGG GTA AAA TAC GAA CAA CTA
+SourcePlate8[8],H05,Base staple,,256,25.0,Tab: Base | Sequence: CTA AAG ACT TTT TCA TTT CAC GTT
+SourcePlate8[8],H06,Base staple,,256,25.0,Tab: Base | Sequence: AGG GTA GCA ACG GCT AAA AGG A
+SourcePlate8[8],H07,Base staple,,256,25.0,Tab: Base | Sequence: CAC CCT CAG CAG CGA AGC TTG CTT
+SourcePlate8[8],H08,Base staple,,256,25.0,Tab: Base | Sequence: AGG GAG TTA AAG GCC GTT GAT ACC
+SourcePlate8[8],H09,Base staple,,256,25.0,Tab: Base | Sequence: TAG CCG GAA CGA GGC GAT TAC AGG
+SourcePlate8[8],H10,Base staple,,256,25.0,Tab: Base | Sequence: AGG GAA CCG AAC TGA CGT TAA TA
+SourcePlate8[8],H12,Base staple,,256,25.0,Tab: Base | Sequence: GGC TGG CTG ACC TTC ATA CCT TAT
+SourcePlate8[8],H13,Base staple,,256,25.0,Tab: Base | Sequence: CAA GAA CCG GAT ATT TGG TTT AA
+SourcePlate8[8],H15,Base staple,,256,25.0,Tab: Base | Sequence: AAA CCG TCC TTT CCA GTC GGG AAA TTA TCC GC
+SourcePlate8[8],I01,Base staple,,256,25.0,Tab: Base | Sequence: TTT TTT TAT TTA TCC CAA TCA AAT AAA CAG CCA TAT TTT T
+SourcePlate8[8],I02,Base staple,,256,25.0,Tab: Base | Sequence: TTT TTT TGC CCT GAC GAG AAT TCA GTG AAT AAG GCT TTT T
+SourcePlate8[8],I03,Base staple,,256,25.0,Tab: Base | Sequence: AGA TAT AGG CCG TTT TTA TTT TCA ATT ACT
+SourcePlate8[8],I04,Base staple,,256,25.0,Tab: Base | Sequence: CGC GAG GCA ACC AAG TAC CGC ACT TGC GTT AT
+SourcePlate8[8],I05,Base staple,,256,25.0,Tab: Base | Sequence: CGG GAG GTT CTT TCC TTA TCA TTC CAA CGC TC
+SourcePlate8[8],I06,Base staple,,256,25.0,Tab: Base | Sequence: GTT GCT ATG AGC ATG TAG AAA CCG CCA TAT
+SourcePlate8[8],I07,Base staple,,256,25.0,Tab: Base | Sequence: CTG AAT CTA ACA AGA AAA ATA ATA GGC AGA GG
+SourcePlate8[8],I08,Base staple,,256,25.0,Tab: Base | Sequence: CCA GAG CCG CGC CTG TTT ATC AAC AAT ATA AA
+SourcePlate8[8],I09,Base staple,,256,25.0,Tab: Base | Sequence: CGA AAC GTT AGC TCT CAC GGA AAA GTC CAG CA
+SourcePlate8[8],I10,Base staple,,256,25.0,Tab: Base | Sequence: GGG AAC GCG GAT CAA ACT TAA ACA TCC CAC
+SourcePlate8[8],I11,Base staple,,256,25.0,Tab: Base | Sequence: CAG TGC CAG CCA GCA GTT GGG CGG AAG AAT GC
+SourcePlate8[8],I12,Base staple,,256,25.0,Tab: Base | Sequence: TTT CCC AGT AAA AAA ATC CCG TAA GCG TGG TG
+SourcePlate8[8],I13,Base staple,,256,25.0,Tab: Base | Sequence: GCA AGG CGG CCT TTA GTG ATG ATA ACG GAA
+SourcePlate8[8],I14,Base staple,,256,25.0,Tab: Base | Sequence: TAT TAC GCA TGC TGA TTG CCG TTC CGC TGG CA
+SourcePlate8[8],I15,Base staple,,256,25.0,Tab: Base | Sequence: AGT GAA TAA GGT TTA ACG TCA GAT GAG TAA
+SourcePlate8[8],I16,Base staple,,256,25.0,Tab: Base | Sequence: ACG GTC ATT GGC CCT GAG AGA GTT GCA GGC GA
+SourcePlate8[8],J09,Base staple,,256,25.0,Tab: Base | Sequence: GCA AAC TCA GAG CAA CAC TAT CAT CTA ACG GA
+SourcePlate8[8],J11,Base staple,,256,25.0,Tab: Base | Sequence: GAA GCC CTT TGC AAA AGA AGT TAA GAA CTG
+SourcePlate8[8],J13,Base staple,,256,25.0,Tab: Base | Sequence: TCA GGT CTT ACT GCG GAA TCG TCA TAA ATT GG
+SourcePlate8[8],J14,Base staple,,256,25.0,Tab: Base | Sequence: TTT TTT TGG ATT ATA CTT CTT ATA ATC CTG ATT GTT TTT T
+SourcePlate8[8],J15,Base staple,,256,25.0,Tab: Base | Sequence: GAA ATT GCC TGT CGT GCC AGC TGG ACT CCA
+SourcePlate8[8],K01,Base staple,,256,25.0,Tab: Base | Sequence: TTT TTC AAT AAA CAA CAT GTC TGT CCA GAC GAC GAT TTT T
+SourcePlate8[8],K02,Base staple,,256,25.0,Tab: Base | Sequence: TTT TTT AAA CAG TTC AGA AAC CCC CTC AAA TGC TTT TTT T
+SourcePlate8[8],K08,Base staple,,256,25.0,Tab: Base | Sequence: GAT TAA GAA AAT CAT AGG TCT GAG AAA AGG TA
+SourcePlate8[8],K09,Base staple,,256,25.0,Tab: Base | Sequence: ATA AAG TAT GAG CCG GGT CAC TGT CAT TGC
+SourcePlate8[8],K10,Base staple,,256,25.0,Tab: Base | Sequence: TCA CAA TTT AAT GGG TAA AGG TTT GCT TAC GG
+SourcePlate8[8],K11,Base staple,,256,25.0,Tab: Base | Sequence: TAG CTG TTA CAT CCC TTA CAC TGG GCA CCG TC
+SourcePlate8[8],K12,Base staple,,256,25.0,Tab: Base | Sequence: GGT ACC GTT AAC GGC ATC AGA TGT CAG CAG
+SourcePlate8[8],K13,Base staple,,256,25.0,Tab: Base | Sequence: TCC GTG AGC CAG CGG TGC CGG TGC GAC TTG TA
+SourcePlate8[8],K14,Base staple,,256,25.0,Tab: Base | Sequence: TTT CTG CCA TCC AGC GCA GTG TCA CCA GAG CA
+SourcePlate8[8],K16,Base staple,,256,25.0,Tab: Base | Sequence: TTT TTC GCT GGT TTG CCC CAG CAG CAA GCG GTC CAT TTT T
+SourcePlate8[8],K19,Base staple,,256,25.0,Tab: Base | Hinge: Rigid | Sequence: ACCACATTTTTGCTAAACAACTTTGAAAGAGG
+SourcePlate8[8],K20,Base staple,,256,25.0,Tab: Base | Hinge: Rigid | Sequence: TTGATAAGGTAACAGTGCCCGTATATTTTCTG
+SourcePlate8[8],K21,Base staple,,256,25.0,Tab: Base | Hinge: Rigid | Sequence: AAATGCAAAAACCATCGATAGCAGGGGGTCAG
+SourcePlate8[8],K22,Base staple,,256,25.0,Tab: Base | Hinge: Rigid | Sequence: CAACCCGTAATAGCAATAGCTATCGGAAACGT
+SourcePlate8[8],K23,Base staple,,256,25.0,Tab: Base | Hinge: Rigid | Sequence: GGAATTTGCCGCGCCCAATAGCAAGAGCAAGA
+SourcePlate8[8],K24,Base staple,,256,25.0,Tab: Base | Hinge: Rigid | Sequence: CAATCCGCTAAACACCGGAATCATATCGTAGG
+SourcePlate8[8],L09,Base staple,,256,25.0,Tab: Base | Sequence: TTT ATT TCT GTA GCT CAA CAT GTT GAC CGG AA
+SourcePlate8[8],L11,Base staple,,256,25.0,Tab: Base | Sequence: ATA AAG CAC AGT TGA TTC CCA AAT TAA GAG
+SourcePlate8[8],L13,Base staple,,256,25.0,Tab: Base | Sequence: CAT CCA ATA TGG TCA ATA ACC TGT ATC AAA AA
+SourcePlate8[8],M01,Base staple,,256,25.0,Tab: Base | Sequence: TTT TTA TAG TGA ATT TAT CAC GCT GAG AAG AGT CAT TTT T
+SourcePlate8[8],M02,Base staple,,256,25.0,Tab: Base | Sequence: TTT TTA AAA GGT GGC ATC AAT TGG GGC GCG AGC TGT TTT T
+SourcePlate8[8],M03,Base staple,,256,25.0,Tab: Base | Sequence: AGA AAA AGA CCG TGT GAT AAA TAA GAT GAT
+SourcePlate8[8],M04,Base staple,,256,25.0,Tab: Base | Sequence: ACA AAT TCT TCT GAC CTA AAT TTA TTA ATT AC
+SourcePlate8[8],M05,Base staple,,256,25.0,Tab: Base | Sequence: AAC AGT AGC TTT TTC AAA TAT ATT CCT TTT TT
+SourcePlate8[8],M06,Base staple,,256,25.0,Tab: Base | Sequence: TTA ACA ACA TCC AAT CGC AAG ACA TAT GTG
+SourcePlate8[8],M07,Base staple,,256,25.0,Tab: Base | Sequence: CAT TTT CGG GTT ATA TAA CTA TAT TCG TCG CT
+SourcePlate8[8],M08,Base staple,,256,25.0,Tab: Base | Sequence: GTA CCG ACA GAC TAC CTT TTT AAC CCT TGA AA
+SourcePlate8[8],M09,Base staple,,256,25.0,Tab: Base | Sequence: TCA GCG GGG TTG CCC TGC GGC TGG CCA CAC AA
+SourcePlate8[8],M10,Base staple,,256,25.0,Tab: Base | Sequence: GCA ACC ACT TTG CTC GTC ATA ATC CTG TGT
+SourcePlate8[8],M11,Base staple,,256,25.0,Tab: Base | Sequence: CAA CGG CAT GTG TTC AGC AAA TCG AGC TCG AA
+SourcePlate8[8],M12,Base staple,,256,25.0,Tab: Base | Sequence: CTG GTC TGG CCG GGT TAC CTG CAG CCT CCT CA
+SourcePlate8[8],M13,Base staple,,256,25.0,Tab: Base | Sequence: CGT GCC GCC CCT GCA TCA GAC GAG CAC GCG
+SourcePlate8[8],M14,Base staple,,256,25.0,Tab: Base | Sequence: GCC TCC GGC TGC GCG CCT GTG CAC CCG TTT TC
+SourcePlate8[8],M15,Base staple,,256,25.0,Tab: Base | Sequence: ATT AAT TAA AAA CAG AAA TAA AGA AAC CAC CA
+SourcePlate8[8],M19,Base staple,,256,25.0,Tab: Base | Hinge: Rigid | Sequence: TGGGGTGCTTACCTGAGCAAAAGAAGGCGTTA
+SourcePlate8[8],M20,Base staple,,256,25.0,Tab: Base | Hinge: Rigid | Sequence: TCAAGTTTTAGAGCCGTCAATAGAGAATTATT
+SourcePlate8[8],M21,Base staple,,256,25.0,Tab: Base | Hinge: Rigid | Sequence: AGTAGAAGTTTGACGCTCAATCGTCTAACAAC
+SourcePlate8[8],M22,Base staple,,256,25.0,Tab: Base | Hinge: Rigid | Sequence: CAAAAGAATGTCGAAATCCGCGACTTAGGAAT
+SourcePlate8[8],M23,Base staple,,256,25.0,Tab: Base | Hinge: Rigid | Sequence: TATGGGATCAACTAATGCAGATACTGCTCCTT
+SourcePlate8[8],M24,Base staple,,256,25.0,Tab: Base | Hinge: Rigid | Sequence: TGCCTTGAAGGTCATTTTTGCGGATATATTTT
+SourcePlate8[8],N02,Base staple,,256,25.0,Tab: Base | Sequence: ATC AGT AGA CCA TTA GCA AGG CCT TAC CGA
+SourcePlate8[8],N03,Base staple,,256,25.0,Tab: Base | Sequence: CGT CAG ACT TAG AGC CAG CAA AAT GAT AGC CG
+SourcePlate8[8],N04,Base staple,,256,25.0,Tab: Base | Sequence: TTC GGT CAA TCA CCG TCA CCG ACT GAG GAA AC
+SourcePlate8[8],N05,Base staple,,256,25.0,Tab: Base | Sequence: ATC TTT TCA TTG ACG GAA ATT ATG AAC TGG
+SourcePlate8[8],N06,Base staple,,256,25.0,Tab: Base | Sequence: GCC ACC ACA CAT TCA ACC GAT TGA AGT ATG TT
+SourcePlate8[8],N07,Base staple,,256,25.0,Tab: Base | Sequence: CCA CCC TCA TGG TTT ACC AGC GCC TAA AGG TG
+SourcePlate8[8],N08,Base staple,,256,25.0,Tab: Base | Sequence: GAT AAA AAA GGG TGA GAA AGG CCG TGT AGC CA
+SourcePlate8[8],N09,Base staple,,256,25.0,Tab: Base | Sequence: TTT GCG GCA TCA ATA TGA TAT TGC CAT CAA
+SourcePlate8[8],N10,Base staple,,256,25.0,Tab: Base | Sequence: TTG TAC CAT AAA TTA ATG CCG GAG TTA AAT CA
+SourcePlate8[8],N11,Base staple,,256,25.0,Tab: Base | Sequence: AAT AAA GCG AGA GAT CTA CAA AGG ATA TTT TG
+SourcePlate8[8],N12,Base staple,,256,25.0,Tab: Base | Sequence: CAG GCA ATG AGA GTC TGG AGC AGT ATA AGC
+SourcePlate8[8],N13,Base staple,,256,25.0,Tab: Base | Sequence: ATA GTA GTA ACG GTA ATC GTA AAA ATA ATC AG
+SourcePlate8[8],N14,Base staple,,256,25.0,Tab: Base | Sequence: GAA ACA AAA AAT CGC GCA GAG GCT AAT ACA
+SourcePlate8[8],N15,Base staple,,256,25.0,Tab: Base | Sequence: TTC GTA ATC AAC GCG CGG GGA GAG GTT TGG AA
+SourcePlate8[8],O01,Base staple,,256,25.0,Tab: Base | Sequence: TTT TTC AGC AGA AGA TAA AAT ACC GAA CGA ACC ACT TTT T
+SourcePlate8[8],O02,Base staple,,256,25.0,Tab: Base | Sequence: TTT TTG TTT TTT CGT CTC GTC GGC AAA CGC GGT CCT TTT T
+SourcePlate8[8],O10,Base staple,,256,25.0,Tab: Base | Sequence: GCA AAT TAA CCG TTG TGC CCC CGA TTT AGA GCA GGG CGA A
+SourcePlate8[8],O12,Base staple,,256,25.0,Tab: Base | Sequence: AGA ATC CTG AGA AGT CGA AAG GAG CGG GCG TTG AGT GT
+SourcePlate8[8],O19,Base staple,,256,25.0,Tab: Base | Hinge: Rigid | Sequence: CACCAATGTGCCTGAGTAATGTGTGCGAGTAA
+SourcePlate8[8],O20,Base staple,,256,25.0,Tab: Base | Hinge: Rigid | Sequence: AACAATGACGGATTCTCCGTGGGACCAGTCCC
+SourcePlate8[8],O21,Base staple,,256,25.0,Tab: Base | Hinge: Rigid | Sequence: AATCATTATGAGAGATAGACTTTCTTCGCACT
+SourcePlate8[8],O22,Base staple,,256,25.0,Tab: Base | Hinge: Rigid | Sequence: AATAAGAACGGGCGCGGTTGCGGTGTAAAGCC
+SourcePlate8[8],O23,Base staple,,256,25.0,Tab: Base | Hinge: Rigid | Sequence: CATTTCAACTAATGAGTGAGCTAACACCCAAA
+SourcePlate8[8],O24,Base staple,,256,25.0,Tab: Base | Hinge: Rigid | Sequence: TAATAGATTTTGGGGTCGAGGTGCCTTGCCTG
+SourcePlate8[8],P07,Base staple,,256,25.0,Tab: Base | Sequence: ACG CAA AGT CAA TAG AAA ATT CAT AGA ACC GC
+SourcePlate8[8],P08,Base staple,,256,25.0,Tab: Base | Sequence: AAT GTG AAG GTA AAG ATT CAA ATT TTT AGA
+SourcePlate8[8],P09,Base staple,,256,25.0,Tab: Base | Sequence: GGC CTT CCG AGA CAG TCA AAT CAC GAG AAG CC
+SourcePlate8[8],P10,Base staple,,256,25.0,Tab: Base | Sequence: ATA GGA ACC AAC CGT TCT AGC TGA AAA ACA TT
+SourcePlate8[8],P11,Base staple,,256,25.0,Tab: Base | Sequence: ATT TTT GAG GGT AGC TAT TTT TCT CAG AGC
+SourcePlate8[8],P12,Base staple,,256,25.0,Tab: Base | Sequence: AAA CGT TAC TAT CAG GTC ATT GCC GGC AAA GA
+SourcePlate8[8],P13,Base staple,,256,25.0,Tab: Base | Sequence: GGA AGA TTA ACA AGA GAA TCG ATG AGC ATT AA
+SourcePlate8[8],P15,Base staple,,256,25.0,Tab: Base | Sequence: TGT TCC AGC GGT TTG CGT ATT GGA TCC CCG
+SourcePlate8[8],P17,Biotin ,D-Biotin_H01-01 ,256,125.0,Role: Biotin | Tab: LowConc PAINT R1 | Panel: D-Biotin | Staple: D-Biotin_H01-01 | Sequence: /5Biosg/GATAGTTGCAGAGCCACCACCCTCCCGGAATA
+SourcePlate8[8],P18,Biotin ,D-Biotin_H01-05 ,256,125.0,Role: Biotin | Tab: LowConc PAINT R1 | Panel: D-Biotin | Staple: D-Biotin_H01-05 | Sequence: /5Biosg/AAGGAATTGCGTAACGATCTAAAGCCTATTAT
+SourcePlate8[8],P19,Biotin ,D-Biotin_H01-08 ,256,125.0,Role: Biotin | Tab: LowConc PAINT R1 | Panel: D-Biotin | Staple: D-Biotin_H01-08 | Sequence: /5Biosg/AAACGAAAACCCTCGTTTACCACTTCAAAG
+SourcePlate8[8],P20,Biotin ,D-Biotin_H01-12 ,256,125.0,Role: Biotin | Tab: LowConc PAINT R1 | Panel: D-Biotin | Staple: D-Biotin_H01-12 | Sequence: /5Biosg/ACGAGTAGTAAATATTCATTGAATACGAGAAT
+SourcePlate8[8],P21,Biotin ,D-Biotin_H15-01 ,256,125.0,Role: Biotin | Tab: LowConc PAINT R1 | Panel: D-Biotin | Staple: D-Biotin_H15-01 | Sequence: /5Biosg/TATCAGATAGTATTAACACCGCCTAACTGATAGCCCTAAAACATCGCC
+SourcePlate8[8],P22,Biotin ,D-Biotin_H15-05 ,256,125.0,Role: Biotin | Tab: LowConc PAINT R1 | Panel: D-Biotin | Staple: D-Biotin_H15-05 | Sequence: /5Biosg/CAATTCGACAGTTGAAAGGAATTGCCAGTCACACGACCAG
+SourcePlate8[8],P23,Biotin ,D-Biotin_H15-08 ,256,125.0,Role: Biotin | Tab: LowConc PAINT R1 | Panel: D-Biotin | Staple: D-Biotin_H15-08 | Sequence: /5Biosg/ACGTCAATTGACGGGGAAAGCCGAGTCTGTCCATCAC
+SourcePlate8[8],P24,Biotin ,D-Biotin_H15-12 ,256,125.0,Role: Biotin | Tab: LowConc PAINT R1 | Panel: D-Biotin | Staple: D-Biotin_H15-12 | Sequence: /5Biosg/AAATCCTGCGCCGCTACAGGGCGCACGTGCTT

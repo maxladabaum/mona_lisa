@@ -48,7 +48,8 @@ def test_automatic_assignment_respects_start_and_occupied_wells():
 
 
 @pytest.mark.parametrize('action', ['manual', 'automatic', 'cancel'])
-def test_plate_picker_dialog(action):
+@pytest.mark.parametrize('plate_size', [96, 384])
+def test_plate_picker_dialog(action, plate_size):
     tk = pytest.importorskip('tkinter')
     from tkinter import ttk
     from destination_assignment import choose_destination_wells
@@ -58,6 +59,7 @@ def test_plate_picker_dialog(action):
         pytest.skip(str(exc))
     runs = [{'run_name': 'red', 'destination_wells': ['A01', 'A02']}]
     errors = []
+    last_well = 'H12' if plate_size == 96 else 'P24'
 
     def interact():
         window = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
@@ -76,6 +78,9 @@ def test_plate_picker_dialog(action):
                 buttons['Assign manually'].invoke()
                 root.update()
                 canvas = next(w for w in widgets if isinstance(w, tk.Canvas))
+                if plate_size == 96:
+                    assert not canvas.find_withtag('A13')
+                    assert not canvas.find_withtag('I01')
                 def click(well):
                     x1, y1, x2, y2 = canvas.bbox(canvas.find_withtag(well)[0])
                     x, y = (x1 + x2) // 2, (y1 + y2) // 2
@@ -83,7 +88,7 @@ def test_plate_picker_dialog(action):
                     canvas.event_generate('<Button-1>', x=x, y=y)
                     root.update()
                 click('A01')  # Occupied: must not count as an assignment.
-                click('P24')
+                click(last_well)
                 assert buttons['Use selected wells'].instate(['disabled'])
                 click('B03')
                 assert not buttons['Use selected wells'].instate(['disabled'])
@@ -97,8 +102,8 @@ def test_plate_picker_dialog(action):
 
     root.after(100, interact)
     try:
-        result = choose_destination_wells(root, runs, 'Plate', {'A01'}, 'A01')
+        result = choose_destination_wells(root, runs, 'Plate', {'A01'}, 'A01', plate_size)
         assert not errors, errors
-        assert result == {'manual': ['P24', 'C04'], 'automatic': ['A02', 'A03'], 'cancel': None}[action]
+        assert result == {'manual': [last_well, 'C04'], 'automatic': ['A02', 'A03'], 'cancel': None}[action]
     finally:
         root.destroy()

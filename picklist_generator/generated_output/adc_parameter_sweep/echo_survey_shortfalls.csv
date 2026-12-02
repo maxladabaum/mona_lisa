@@ -1,0 +1,69 @@
+Source plate,Source well,Role,Surveyed volume (uL),Withdrawal method,Required withdrawal (uL),Minimum remaining volume (uL),Minimum starting volume (uL),Predicted remaining volume (uL),Minimum additional stock needed (uL),Status,Original picklist withdrawal (uL),Original Echo shortfall above 15 uL minimum
+SourcePlate7[7],B21,Barcode bit 1 (ON) ,21.19,"Echo (256 origami, 3 picklists)",16.000,15,31.000,5.190,9.810,SHORT,16.000,9.810
+SourcePlate8[8],P06,Base/design staple,13.60,"Echo (256 origami, 3 picklists)",7.450,15,22.450,6.150,8.850,SHORT,7.450,8.850
+SourcePlate8[8],O03,Base/design staple,13.79,"Echo (256 origami, 3 picklists)",7.450,15,22.450,6.340,8.660,SHORT,7.450,8.660
+SourcePlate8[8],A03,Base/design staple,13.89,"Echo (256 origami, 3 picklists)",7.450,15,22.450,6.440,8.560,SHORT,7.450,8.560
+SourcePlate8[8],O04,Base/design staple,13.89,"Echo (256 origami, 3 picklists)",7.450,15,22.450,6.440,8.560,SHORT,7.450,8.560
+SourcePlate8[8],O07,Base/design staple,14.01,"Echo (256 origami, 3 picklists)",7.450,15,22.450,6.560,8.440,SHORT,7.450,8.440
+SourcePlate8[8],G07,Base/design staple,14.05,"Echo (256 origami, 3 picklists)",7.450,15,22.450,6.600,8.400,SHORT,7.450,8.400
+SourcePlate8[8],K07,Base/design staple,14.20,"Echo (256 origami, 3 picklists)",7.450,15,22.450,6.750,8.250,SHORT,7.450,8.250
+SourcePlate8[8],A07,Base/design staple,14.29,"Echo (256 origami, 3 picklists)",7.450,15,22.450,6.840,8.160,SHORT,7.450,8.160
+SourcePlate8[8],A04,Base/design staple,14.34,"Echo (256 origami, 3 picklists)",7.450,15,22.450,6.890,8.110,SHORT,7.450,8.110
+SourcePlate8[8],J02,Base/design staple,14.48,"Echo (256 origami, 3 picklists)",7.450,15,22.450,7.030,7.970,SHORT,7.450,7.970
+SourcePlate8[8],J06,Base/design staple,14.49,"Echo (256 origami, 3 picklists)",7.450,15,22.450,7.040,7.960,SHORT,7.450,7.960
+SourcePlate8[8],K15,Base/design staple,14.49,"Echo (256 origami, 3 picklists)",7.450,15,22.450,7.040,7.960,SHORT,7.450,7.960
+SourcePlate8[8],P03,Base/design staple,14.49,"Echo (256 origami, 3 picklists)",7.450,15,22.450,7.040,7.960,SHORT,7.450,7.960
+SourcePlate8[8],P05,Base/design staple,14.58,"Echo (256 origami, 3 picklists)",7.450,15,22.450,7.130,7.870,SHORT,7.450,7.870
+SourcePlate8[8],P14,Base/design staple,14.58,"Echo (256 origami, 3 picklists)",7.450,15,22.450,7.130,7.870,SHORT,7.450,7.870
+SourcePlate8[8],O06,Base/design staple,14.79,"Echo (256 origami, 3 picklists)",7.450,15,22.450,7.340,7.660,SHORT,7.450,7.660
+SourcePlate8[8],G03,Base/design staple,14.82,"Echo (256 origami, 3 picklists)",7.450,15,22.450,7.370,7.630,SHORT,7.450,7.630
+SourcePlate8[8],L03,Base/design staple,14.89,"Echo (256 origami, 3 picklists)",7.450,15,22.450,7.440,7.560,SHORT,7.450,7.560
+SourcePlate8[8],L06,Base/design staple,14.91,"Echo (256 origami, 3 picklists)",7.450,15,22.450,7.460,7.540,SHORT,7.450,7.540
+SourcePlate8[8],G15,Base/design staple,15.10,"Echo (256 origami, 3 picklists)",7.450,15,22.450,7.650,7.350,SHORT,7.450,7.350
+SourcePlate8[8],A06,Base/design staple,15.12,"Echo (256 origami, 3 picklists)",7.450,15,22.450,7.670,7.330,SHORT,7.450,7.330
+SourcePlate8[8],L02,Base/design staple,15.14,"Echo (256 origami, 3 picklists)",7.450,15,22.450,7.690,7.310,SHORT,7.450,7.310
+SourcePlate8[8],K03,Base/design staple,15.26,"Echo (256 origami, 3 picklists)",7.450,15,22.450,7.810,7.190,SHORT,7.450,7.190
+SourcePlate8[8],J03,Base/design staple,15.30,"Echo (256 origami, 3 picklists)",7.450,15,22.450,7.850,7.150,SHORT,7.450,7.150
+SourcePlate8[8],L14,Base/design staple,15.32,"Echo (256 origami, 3 picklists)",7.450,15,22.450,7.870,7.130,SHORT,7.450,7.130
+SourcePlate8[8],P04,Base/design staple,15.37,"Echo (256 origami, 3 picklists)",7.450,15,22.450,7.920,7.080,SHORT,7.450,7.080
+SourcePlate8[8],K06,Base/design staple,15.45,"Echo (256 origami, 3 picklists)",7.450,15,22.450,8.000,7.000,SHORT,7.450,7.000
+SourcePlate8[8],C15,Base/design staple,15.49,"Echo (256 origami, 3 picklists)",7.450,15,22.450,8.040,6.960,SHORT,7.450,6.960
+SourcePlate8[8],E22,Base/design staple,15.51,"Echo (256 origami, 3 picklists)",7.450,15,22.450,8.060,6.940,SHORT,7.450,6.940
+SourcePlate8[8],P02,Base/design staple,15.61,"Echo (256 origami, 3 picklists)",7.450,15,22.450,8.160,6.840,SHORT,7.450,6.840
+SourcePlate8[8],G04,Base/design staple,15.76,"Echo (256 origami, 3 picklists)",7.450,15,22.450,8.310,6.690,SHORT,7.450,6.690
+SourcePlate8[8],J05,Base/design staple,15.94,"Echo (256 origami, 3 picklists)",7.450,15,22.450,8.490,6.510,SHORT,7.450,6.510
+SourcePlate8[8],G06,Base/design staple,16.05,"Echo (256 origami, 3 picklists)",7.450,15,22.450,8.600,6.400,SHORT,7.450,6.400
+SourcePlate8[8],G17,Base/design staple,16.13,"Echo (256 origami, 3 picklists)",7.450,15,22.450,8.680,6.320,SHORT,7.450,6.320
+SourcePlate8[8],G05,Base/design staple,16.29,"Echo (256 origami, 3 picklists)",7.450,15,22.450,8.840,6.160,SHORT,7.450,6.160
+SourcePlate8[8],A13,Base/design staple,15.39,"Echo (256 origami, 3 picklists)",6.400,15,21.400,8.990,6.010,SHORT,6.400,6.010
+SourcePlate8[8],K05,Base/design staple,16.46,"Echo (256 origami, 3 picklists)",7.450,15,22.450,9.010,5.990,SHORT,7.450,5.990
+SourcePlate8[8],K04,Base/design staple,16.58,"Echo (256 origami, 3 picklists)",7.450,15,22.450,9.130,5.870,SHORT,7.450,5.870
+SourcePlate8[8],J04,Base/design staple,16.60,"Echo (256 origami, 3 picklists)",7.450,15,22.450,9.150,5.850,SHORT,7.450,5.850
+SourcePlate8[8],L05,Base/design staple,17.00,"Echo (256 origami, 3 picklists)",7.450,15,22.450,9.550,5.450,SHORT,7.450,5.450
+SourcePlate8[8],L04,Base/design staple,17.04,"Echo (256 origami, 3 picklists)",7.450,15,22.450,9.590,5.410,SHORT,7.450,5.410
+SourcePlate8[8],P15,Base/design staple,18.42,"Echo (256 origami, 3 picklists)",6.400,15,21.400,12.020,2.980,SHORT,6.400,2.980
+SourcePlate8[8],O10,Base/design staple,19.43,"Echo (256 origami, 3 picklists)",6.400,15,21.400,13.030,1.970,SHORT,6.400,1.970
+SourcePlate8[8],G13,Base/design staple,20.13,"Echo (256 origami, 3 picklists)",6.400,15,21.400,13.730,1.270,SHORT,6.400,1.270
+SourcePlate8[8],O12,Base/design staple,20.17,"Echo (256 origami, 3 picklists)",6.400,15,21.400,13.770,1.230,SHORT,6.400,1.230
+SourcePlate8[8],A09,Base/design staple,20.24,"Echo (256 origami, 3 picklists)",6.400,15,21.400,13.840,1.160,SHORT,6.400,1.160
+SourcePlate8[8],G09,Base/design staple,20.24,"Echo (256 origami, 3 picklists)",6.400,15,21.400,13.840,1.160,SHORT,6.400,1.160
+SourcePlate7[7],C21,Barcode bit 1 (ON) ,29.92,"Echo (256 origami, 3 picklists)",16.000,15,31.000,13.920,1.080,SHORT,16.000,1.080
+SourcePlate8[8],J11,Base/design staple,20.32,"Echo (256 origami, 3 picklists)",6.400,15,21.400,13.920,1.080,SHORT,6.400,1.080
+SourcePlate8[8],H15,Base/design staple,20.36,"Echo (256 origami, 3 picklists)",6.400,15,21.400,13.960,1.040,SHORT,6.400,1.040
+SourcePlate8[8],L11,Base/design staple,20.59,"Echo (256 origami, 3 picklists)",6.400,15,21.400,14.190,0.810,SHORT,6.400,0.810
+SourcePlate8[8],A11,Base/design staple,20.61,"Echo (256 origami, 3 picklists)",6.400,15,21.400,14.210,0.790,SHORT,6.400,0.790
+SourcePlate8[8],J09,Base/design staple,20.67,"Echo (256 origami, 3 picklists)",6.400,15,21.400,14.270,0.730,SHORT,6.400,0.730
+SourcePlate8[8],L09,Base/design staple,20.75,"Echo (256 origami, 3 picklists)",6.400,15,21.400,14.350,0.650,SHORT,6.400,0.650
+SourcePlate8[8],G11,Base/design staple,20.77,"Echo (256 origami, 3 picklists)",6.400,15,21.400,14.370,0.630,SHORT,6.400,0.630
+SourcePlate8[8],P17,Biotin ,8.70,Manual master mix (280 reactions),35,0,35,-26.30,26.30,SHORT,32.000,38.300
+SourcePlate8[8],P19,Biotin ,9.04,Manual master mix (280 reactions),35,0,35,-25.96,25.96,SHORT,32.000,37.960
+SourcePlate8[8],P18,Biotin ,9.30,Manual master mix (280 reactions),35,0,35,-25.70,25.70,SHORT,32.000,37.700
+SourcePlate8[8],P24,Biotin ,14.49,Manual master mix (280 reactions),35,0,35,-20.51,20.51,SHORT,32.000,32.510
+SourcePlate8[8],P22,Biotin ,14.82,Manual master mix (280 reactions),35,0,35,-20.18,20.18,SHORT,32.000,32.180
+SourcePlate8[8],P23,Biotin ,15.08,Manual master mix (280 reactions),35,0,35,-19.92,19.92,SHORT,32.000,31.920
+SourcePlate7[7],M02,Fiducial (always ON) ,26.20,Manual master mix (280 reactions),35,0,35,-8.80,8.80,SHORT,32.000,20.800
+SourcePlate7[7],O02,Fiducial (always ON) ,28.64,Manual master mix (280 reactions),35,0,35,-6.36,6.36,SHORT,32.000,18.360
+SourcePlate7[7],C02,Fiducial (always ON) ,28.91,Manual master mix (280 reactions),35,0,35,-6.09,6.09,SHORT,32.000,18.090
+SourcePlate7[7],B02,Fiducial (always ON) ,29.30,Manual master mix (280 reactions),35,0,35,-5.70,5.70,SHORT,32.000,17.700
+SourcePlate7[7],I23,Fiducial (always ON) ,29.46,Manual master mix (280 reactions),35,0,35,-5.54,5.54,SHORT,32.000,17.540
+SourcePlate7[7],G23,Fiducial (always ON) ,33.65,Manual master mix (280 reactions),35,0,35,-1.35,1.35,SHORT,32.000,13.350

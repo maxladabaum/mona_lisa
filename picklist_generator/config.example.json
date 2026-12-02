@@ -1,6 +1,7 @@
 {
   "hinge_type": "original",
   "destination_plate_name": "Destination[1]",
+  "destination_plate_size": 384,
   "max_destination_volume_uL": 12.5,
   "output_root_path": "generated_output",
   "pending_destination_wells": [

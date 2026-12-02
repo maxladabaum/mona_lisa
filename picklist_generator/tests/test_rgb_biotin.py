@@ -75,7 +75,7 @@ def test_every_rgb_run_replaces_originals_with_biotin_at_independent_target(app,
         for row in additions:
             matches=[t for t in pick if t['Source Plate Name']=='SourcePlate8[8]' and t['Source Well']==row['Well']]
             assert len(matches)==1
-            assert matches[0]['Sample Comments']==row['Sequence']
+            assert matches[0]['Sample Comments']=='Role: Biotin | ' + row['Sequence']
             assert matches[0]['Transfer Volume']==biotin_target*10
             assert matches[0]['Transfer Volume']*20000/(200*1000)==biotin_target
             assert not any(t['Source Plate Name']==base_plate and t['Source Well']==by_key[row['Replace Well']] for t in pick)

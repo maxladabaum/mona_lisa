@@ -354,22 +354,47 @@ The inputs currently describe one shared staple-buffer composition, not a differ
 
 ### Plate usage, storage, and barcode reservations
 
-**Destination Plate** displays a 16×24 map with used, capacity-limited, and pending wells. Click a well to inspect recorded transfers and volume, edit its label, or explicitly change its Used state. Labels do not change Echo well addresses.
+**Destination Plate → Plate format** toggles between **96 wells** (8×12) and **384 wells** (16×24), showing used, capacity-limited, and pending wells. This shares the destination format in Run & Mixing Settings and is remembered across launches. Switching formats preserves recorded usage; counts and volume totals reflect the displayed wells. Click a well to inspect recorded transfers and volume, edit its label, or explicitly change its Used state. Labels do not change Echo well addresses.
 
 Automatic allocation finds unused wells while respecting capacity and reservations. **Destination starting well / Start at well** sets where allocation begins. RGB also supports manual destination assignment. More than one destination well may be needed for a design; a 384-design batch is not guaranteed to fit one 384-well plate.
+
+Choose **Destination wells / plate → 96** in **Run & Mixing Settings** or **RGB run settings** to use A01–H12. The two workflows remember their choices independently; 384 remains the default. RGB batches automatically continue onto additional named plates when needed, keeping each design's wells together. For example, 108 designs needing one well each produce plates of 96 and 12 wells. Multi-plate exports contain `picklist_plate_001.csv`, `picklist_plate_002.csv`, etc., with plate names and file mappings in `image_manifest.json`. A single-plate batch retains `picklist_combined.csv`.
 
 **Start fresh plate** clears recorded usage and stored-run destination reservations for the named plate after confirmation, retaining stored outputs. It invalidates prepared RGB runs targeting that plate. This is a software ledger operation, not evidence that a physical plate was emptied or replaced.
 
 **Storage** keeps named runs, transfer rows, individual mixing recipes, and selection/image metadata. Select runs and use **Generate combined picklist + recipe** to concatenate transfer rows while preserving separate recipes. Reuse of the same destination plate/well across combined runs is rejected. **Generate selections PDF** produces a combined inspection report. Combined exports go to the configured output root and can replace files with matching names; individual saved runs use new timestamped directories.
 
-**Barcode collision protection** is tracked separately from destination usage:
+Double-click a **Storage** row (or focus it and press Enter) to open its saved results. The window shows the complete picklist and mixing recipe. Use **Destination well** to filter transfers for a particular well; the recipe applies to the whole run. Viewing saved results preserves the current run preview and stored data.
+
+To repeat stored syntheses, select rows in **Storage**, click **Copy selected**, then **Paste at new wells…** (or use ⌘C/⌘V on Mac, Ctrl+C/Ctrl+V elsewhere, with the table focused). Choose the destination plate, 96/384-well size, and starting well, then assign unused wells automatically or manually. Each pasted run receives a fresh barcode, unique across all barcodes in Storage and the other copies in that paste. Barcode transfers, mixing recipes, and well requirements are recalculated. The **Barcode** column shows the assigned code. Original runs remain unchanged.
+
+In the paste dialog, the **Replacement %** dropdown offers only percentages compatible with every copied row's saved source volumes, minimum transfer, and droplet increment, using the same calculation as Replacements. **Keep original** preserves each row's saved percentages. The override affects selected image/replacement sites, independently of the fresh barcode; alignment sites remain ON. Older stored runs without complete saved synthesis/barcode inputs must be generated and stored again before pasting.
+
+Use **Run name prefix** and/or **Run name suffix** to name the copies, with a live preview.
+For example, `Trial_` + `Sample` + `_50nM` becomes `Trial_Sample_50nM`.
+The same prefix/suffix applies to all copied rows. Blank fields keep the usual
+`(copy)` names; collisions receive numbered copy labels. Original names stay unchanged.
+
+**Barcode assignment & collision protection** is tracked separately from destination usage:
+
+RGB Image and Replacements share the barcode bit count, site mapping, and fiducials.
+When **Use barcodes for replacements** is enabled, amber outlines mark barcode bit
+locations and purple outlines mark permanent fiducials in the replacement panels.
+These reserved-site outlines remain visible for both selected and unselected sites.
+Each click of **Assign unique barcode** chooses a random available code different
+from the current one. Previewing codes does not reserve them; the chosen code is
+retained when preparing the run, provided it is still available.
+Editing either tab updates both; each bit count retains its own layout. The standard
+8-bit layout uses paired sites at the top/bottom of columns 11, 09, 07 and the middle
+of columns 10, 08. Its fiducials are the middle pair in column 12 and the top/bottom
+pairs in column 01; RGB image pixels use columns 06–02.
 
 - RGB protection is active independently of manual design choices. Manual **Use barcodes for replacements** is optional and off by default.
 - With protection enabled, load the schema or use the RGB schema, set the bit count, and use the same **Experiment / pool** name for everything decoded together.
-- Bits must be wholly ON or OFF and required fiducials ON. **Select an unused code + fiducials** applies an available pattern while preserving unrelated image-site selections.
+- Enable **Assign a unique barcode automatically when preparing a run** in Replacements, or click **Assign unique barcode** for an immediate assignment. New assignments avoid codes and physical bit patterns already in Storage, across all experiments, plus active reservations in the current experiment. Bits remain fully ON/OFF and fiducials ON.
 - Preparation checks availability; saving/storing rechecks and reserves codes. Recipe-only export does not reserve codes or wells.
 - **Import used codes…** accepts full image manifests and exported registry JSON. **Registry…** shows run/destination/origin history; export it for a portable record.
-- **Release selected reservation…** permits deliberate reuse after confirmation and retains an audit event. Deleting a stored run or starting a fresh plate does not release its barcode.
+- **Release selected reservation…** releases the registry reservation after confirmation and retains an audit event. A barcode still present in Storage remains unavailable for new assignments. Deleting a stored run or starting a fresh plate does not release its barcode.
 - Uniqueness compares physical bit-site patterns, not just integer code labels or schema names. Incompatible physical layouts in the same pool are blocked.
 
 Old manual runs without barcode metadata cannot be reconstructed automatically into the registry. Import their complete usage record before relying on apparent availability.
@@ -394,7 +419,7 @@ Preserve PNG metadata/sidecars and use the exported calibration in PAINT. A figu
 
 1. Open **RGB Image → Image generator** and upload PNG, JPEG, TIFF, BMP, or WebP. EXIF orientation is honored and transparency is composited onto black.
 2. Choose **RGB** or **Black & white**. Grayscale uses luminance and one physical R1 R source channel; it retains gray levels rather than thresholding pixels to binary.
-3. Enter **Barcode bits** (2–48), apply it, and load/edit the matching schema. Choose the encoding scheme, tile count, and rectangular grid. Current production choices are tile layouts; older saved shift layouts remain readable.
+3. Choose **Barcode bits** (4, 5, 6, 7, or 8) and load/edit the matching schema. Choose the encoding scheme, tile count, and rectangular grid. Current production choices are tile layouts; older saved shift layouts remain readable.
 4. Choose active analog rows/sites and permanent fiducials. Reserved fiducial sites cannot simultaneously be active analog pixels. Reduced canvases, including the five-column image canvas, are supported.
 5. Choose **Fit with black padding**, **Center crop**, or **Stretch**. Use **Best fit** or the origami 90° rotation controls. The source image stays upright while the origami geometry rotates beneath it.
 6. Set independent RGB synthesis inputs: base stock/layout, final volume, base/scaffold targets, per-color site targets, **Biotin target**, and transfer minimum/increment. Expand **Sources & mixing…** to inspect source maps/stocks, hinges, buffers, output root, and plate type. Set the experiment/pool and destination capacity.
@@ -484,6 +509,13 @@ Research transfer estimates and logical branch diagrams are not instrument-ready
 | `picklist_generator/generated_output/` | Default output root; configurable. Individual saves generally create timestamped folders, while combined storage exports use the root directly. |
 
 Picklist CSV columns are `Source Plate Name`, `Source Plate Type`, `Source Well`, `Sample Comments`, `Destination Plate Name`, `Destination Well`, and `Transfer Volume` (**nL**). Mixing recipes report reagent volumes in **µL**. Source inventories map logical replacement keys to actual source wells; do not substitute a logical key for a physical address.
+
+`Sample Comments` starts with the role, followed by the existing sequence/source details:
+`Role: Barcode bit 3 (ON)`, `Role: Barcode bit 3 (OFF; body staple)`,
+`Role: Fiducial (always ON)`, or `Role: Biotin`. Biotin is labeled even when
+barcode use is disabled. Bit numbers start at 1 and follow the selected shared
+schema. Labels are included in manual/RGB previews, copied runs, and CSV exports.
+Stored results and exports also label older runs when saved source metadata is available.
 
 Back up the local picklist JSON state along with exported experiments if you need to preserve reservations and plate history. These state files and environments are ignored by the corresponding application `.gitignore` rules; example JSON files provide clean starting defaults. Review `git status` before committing generated data: not every output/session format is ignored everywhere in the repository.
 
