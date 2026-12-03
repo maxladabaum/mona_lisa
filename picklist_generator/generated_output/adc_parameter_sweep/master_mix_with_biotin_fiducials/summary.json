@@ -4,8 +4,8 @@
   "overage_percent": 0,
   "master_mix_per_reaction_ul": "38.8500",
   "master_mix_total_ul": "9945.6000",
-  "biotin_each_stock_total_ul": "32",
-  "fiducial_each_stock_total_ul": "32",
+  "biotin_each_stock_total_ul": "3.2",
+  "fiducial_each_stock_total_ul": "3.2",
   "additional_10x_te_total_ul": "93.4400",
   "additional_water_total_ul": "840.9600",
   "remaining_picklist_total_ul": "1920.000",
@@ -26,5 +26,9 @@
     "picklist_plate_001.csv": "eb8ada9213a873ab2a02ce4d0ac538800369996e8b80e61accc93c25399ee2ad",
     "picklist_plate_002.csv": "1a72e9099913561230486fcecdf838372f721ddae5f0827f47517cb62261d235",
     "picklist_plate_003.csv": "35dd9aad1e4dfa3de4ab41ac4e6f42cbd3c89e3ab5faaa5b615613d7bf6fb169"
-  }
+  },
+  "biotin_stock_concentration_um": 200,
+  "biotin_stock_location": "Original PAINT plate wells listed in master_mix_components.csv; not the 20 uM working stocks",
+  "master_mix_water_total_ul": "6711.6800",
+  "fiducial_stock_concentration_um": 200
 }

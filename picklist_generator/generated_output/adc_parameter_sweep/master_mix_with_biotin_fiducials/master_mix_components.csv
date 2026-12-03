@@ -1,20 +1,20 @@
-Component,Source plate,Source well,Per reaction (uL),For 256 reactions (uL)
-Scaffold,,,0.25,64.00
-10X TE,,,3.7075,949.1200
-Mg (100 mM),,,6,1536
-Na (100 mM),,,2.5,640.0
-DI Water,,,24.6425,6308.4800
-Fiducial — U-Apt_H01-01_R1,SourcePlate7[7],B2,0.125,32
-Fiducial — U-Apt_H03-01_R1,SourcePlate7[7],C2,0.125,32
-Fiducial — U-Apt_H07-12_R1,SourcePlate7[7],G23,0.125,32
-Fiducial — U-Apt_H09-12_R1,SourcePlate7[7],I23,0.125,32
-Fiducial — U-Apt_H13-01_R1,SourcePlate7[7],M2,0.125,32
-Fiducial — U-Apt_H15-01_R1,SourcePlate7[7],O2,0.125,32
-Biotin — D-Biotin_H01-01,SourcePlate8[8],P17,0.125,32
-Biotin — D-Biotin_H01-05,SourcePlate8[8],P18,0.125,32
-Biotin — D-Biotin_H01-08,SourcePlate8[8],P19,0.125,32
-Biotin — D-Biotin_H01-12,SourcePlate8[8],P20,0.125,32
-Biotin — D-Biotin_H15-01,SourcePlate8[8],P21,0.125,32
-Biotin — D-Biotin_H15-05,SourcePlate8[8],P22,0.125,32
-Biotin — D-Biotin_H15-08,SourcePlate8[8],P23,0.125,32
-Biotin — D-Biotin_H15-12,SourcePlate8[8],P24,0.125,32
+Component,Source plate,Source well,Original PAINT plate well (biotin),Per reaction (uL),For 256 reactions (uL),For 300 reactions incl. excess (uL),Biotin stock concentration (uM),Stock selection note,Scaffold stock concentration (nM),Fiducial stock concentration (uM)
+Scaffold,,,,0.25,64.00,75.00,,400 nM scaffold stock in 0.1X TE; 0.25 uL per 50 uL reaction gives 2 nM final scaffold.,400,
+10X TE,,,,3.7075,949.1200,1112.2500,,,,
+Mg (100 mM),,,,6,1536,1800,,,,
+Na (100 mM),,,,2.5,640.0,750.0,,,,
+DI Water,,,,26.2175,6711.6800,7865.2500,,,,
+Fiducial — U-Apt_H01-01_R1,SourcePlate7[7],B2,,0.0125,3.2000,3.7500,,Use 200 uM fiducial stock; 0.0125 uL per 50 uL reaction gives 50 nM final.,,200
+Fiducial — U-Apt_H03-01_R1,SourcePlate7[7],C2,,0.0125,3.2000,3.7500,,Use 200 uM fiducial stock; 0.0125 uL per 50 uL reaction gives 50 nM final.,,200
+Fiducial — U-Apt_H07-12_R1,SourcePlate7[7],G23,,0.0125,3.2000,3.7500,,Use 200 uM fiducial stock; 0.0125 uL per 50 uL reaction gives 50 nM final.,,200
+Fiducial — U-Apt_H09-12_R1,SourcePlate7[7],I23,,0.0125,3.2000,3.7500,,Use 200 uM fiducial stock; 0.0125 uL per 50 uL reaction gives 50 nM final.,,200
+Fiducial — U-Apt_H13-01_R1,SourcePlate7[7],M2,,0.0125,3.2000,3.7500,,Use 200 uM fiducial stock; 0.0125 uL per 50 uL reaction gives 50 nM final.,,200
+Fiducial — U-Apt_H15-01_R1,SourcePlate7[7],O2,,0.0125,3.2000,3.7500,,Use 200 uM fiducial stock; 0.0125 uL per 50 uL reaction gives 50 nM final.,,200
+Biotin — D-Biotin_H01-01,SourcePlate8[8],P17,B2,0.0125,3.2000,3.7500,200,"Use original PAINT plate well at 200 uM; current Source plate/well identifies the 20 uM working stock, not the stock to pipette.",,
+Biotin — D-Biotin_H01-05,SourcePlate8[8],P18,B4,0.0125,3.2000,3.7500,200,"Use original PAINT plate well at 200 uM; current Source plate/well identifies the 20 uM working stock, not the stock to pipette.",,
+Biotin — D-Biotin_H01-08,SourcePlate8[8],P19,B6,0.0125,3.2000,3.7500,200,"Use original PAINT plate well at 200 uM; current Source plate/well identifies the 20 uM working stock, not the stock to pipette.",,
+Biotin — D-Biotin_H01-12,SourcePlate8[8],P20,B8,0.0125,3.2000,3.7500,200,"Use original PAINT plate well at 200 uM; current Source plate/well identifies the 20 uM working stock, not the stock to pipette.",,
+Biotin — D-Biotin_H15-01,SourcePlate8[8],P21,B3,0.0125,3.2000,3.7500,200,"Use original PAINT plate well at 200 uM; current Source plate/well identifies the 20 uM working stock, not the stock to pipette.",,
+Biotin — D-Biotin_H15-05,SourcePlate8[8],P22,B5,0.0125,3.2000,3.7500,200,"Use original PAINT plate well at 200 uM; current Source plate/well identifies the 20 uM working stock, not the stock to pipette.",,
+Biotin — D-Biotin_H15-08,SourcePlate8[8],P23,B7,0.0125,3.2000,3.7500,200,"Use original PAINT plate well at 200 uM; current Source plate/well identifies the 20 uM working stock, not the stock to pipette.",,
+Biotin — D-Biotin_H15-12,SourcePlate8[8],P24,B9,0.0125,3.2000,3.7500,200,"Use original PAINT plate well at 200 uM; current Source plate/well identifies the 20 uM working stock, not the stock to pipette.",,
