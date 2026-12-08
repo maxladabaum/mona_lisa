@@ -21,6 +21,12 @@ def entry(bits='100000',id='run1',schema=None,experiment='pool'):
     return record(schema,len(bits),fractions(schema,bits),experiment,id,'test '+id,'Dest',['A01'])
 
 
+def store_record(app, value):
+    """Simulate a stored run arriving independently of the active preview."""
+    app._storage_items().append(dict(id=value['id'], run_name=value['run_name'], barcode_record=value,
+                                    destination_plate_name='External plate', destination_wells=['P24']))
+
+
 def test_registry_persistence_collision_release_and_experiment_scope(tmp_path):
     path=tmp_path/'registry.json';registry=BarcodeRegistry(path)
     assert registry.reserve([entry()])==1
@@ -29,7 +35,7 @@ def test_registry_persistence_collision_release_and_experiment_scope(tmp_path):
     with pytest.raises(ValueError,match='Already used'):registry.check(entry(id='run2'))
     registry.check(entry(id='run2',experiment='separate'))
     registry.release(registry.entries[0])
-    assert registry.reserve([entry()],check=False)==0 # Storage sync cannot restore a released reservation.
+    assert registry.reserve([entry()],check=False)==0 # Importing history alone does not reactivate it.
     registry.check(entry(id='run2'))
     assert [e['action'] for e in registry.state['events']]==['reserve','release']
 
@@ -103,7 +109,8 @@ def test_rgb_storage_blocks_manual_duplicate_and_unused_code_stores(app,tmp_path
     guard.sync_storage()
     reloaded=BarcodeRegistry(guard.registry.path)
     candidate=guard.manual_record('new')
-    with pytest.raises(ValueError,match='Manual unique'):reloaded.check(candidate)
+    reloaded.check(candidate)
+    assert all(row['released'] for row in reloaded.entries)
 
 
 def test_new_collision_after_preview_blocks_manual_store(app,tmp_path):
@@ -114,10 +121,10 @@ def test_new_collision_after_preview_blocks_manual_store(app,tmp_path):
     app.generate(Mock(),Mock())
     assert app.last_picklist
     candidate=deepcopy(app.last_barcode_record);candidate['id']='external';candidate['run_name']='Imported collision'
-    app.barcode_guard.registry.reserve([candidate])
+    store_record(app, candidate)
     with patch('picklist_app.messagebox.showerror') as error, patch('picklist_app.simpledialog.askstring',return_value='Manual duplicate'):
         app._add_latest_to_storage();error.assert_called_once()
-    assert not app._storage_items()
+    assert len(app._storage_items()) == 1
 
 
 def test_fiducial_schema_unused_selection_and_rgb_prepare_collision(app,tmp_path):
@@ -129,7 +136,7 @@ def test_fiducial_schema_unused_selection_and_rgb_prepare_collision(app,tmp_path
     with patch('barcode_registry.random.shuffle', new=lambda values: None):
         guard.assign_unique()
     assert guard.check_manual()['fractions']['H07-12']==1
-    guard.registry.reserve([guard.manual_record('reserved')])
+    store_record(app, guard.manual_record('reserved'))
     rgb=app.rgb_image_view
     rgb.auto_export_templates.set(False);rgb.optimize_enabled.set(False);rgb.alignment_enabled.set(False)
     rgb.tile_count.set('1');rgb._tile_count_changed()
@@ -152,17 +159,17 @@ def test_manifest_reimport_of_stored_rgb_keeps_same_reservations(app,tmp_path):
     assert guard.registry.import_payload(payload,'Default')==0 # Older manifests.
     guard.registry.release(guard.registry.entries[0])
     guard.sync_storage()
-    assert guard.registry.entries[0]['released']
+    assert not guard.registry.entries[0]['released']
 
 
 def test_rgb_store_rechecks_codes_reserved_after_preparation(app,tmp_path):
     rgb=prepare_rgb(app,tmp_path)
     entry=deepcopy(rgb.runs[0]['barcode_record']);entry['id']='other-run'
-    app.barcode_guard.registry.reserve([entry])
+    store_record(app, entry)
     with patch('rgb_image_view.messagebox.showerror') as error:
         rgb._store();error.assert_called_once()
         assert 'Already used' in error.call_args.args[1]
-    assert not app._storage_items()
+    assert len(app._storage_items()) == 1
 
 
 def test_experiment_change_invalidates_prepared_runs(app,tmp_path):
@@ -174,7 +181,8 @@ def test_experiment_change_invalidates_prepared_runs(app,tmp_path):
 
 def test_exhaustion_does_not_change_manual_selections(app):
     guard=app.barcode_guard
-    guard.registry.reserve([entry(format(n,'06b'),str(n),experiment='Default') for n in range(64)])
+    for n in range(64):
+        store_record(app, entry(format(n,'06b'),str(n),experiment='Default'))
     before=[v.selected() for v in app.set_views]
     with patch('barcode_guard_view.messagebox.showerror') as error:
         guard.select_unused();error.assert_called_once()

@@ -4,6 +4,7 @@ from unittest.mock import Mock, patch
 from test_rgb_synthesis import app
 from test_automatic_barcodes import code, schema_four, manual_run, assert_binary_transfers
 from test_storage_copy import paste
+from test_barcode_registry import store_record
 
 
 def test_automatic_and_pasted_assignments_follow_random_permutation(app):
@@ -24,7 +25,8 @@ def test_repeated_clicks_shuffle_available_codes_without_reserving_previews(app)
     guard.apply_schema(schema_four(), 4)
     stored = code('1111', identity='stored', experiment='Other pool', schema=schema_four())
     app.storage_state['items'].append(dict(id='stored', barcode_record=stored))
-    guard.registry.reserve([code('1110', identity='reserved', experiment=guard.experiment.get(), schema=schema_four())])
+    store_record(app, code('1110', identity='reserved', experiment=guard.experiment.get(), schema=schema_four()))
+    guard.sync_storage()
     before = deepcopy((app.storage_state, guard.registry.state))
     view = next(v for v in app.set_views if v.title == guard.source.get())
     view.variables['U-Apt_H09-03_R1'].set(True)
@@ -65,8 +67,8 @@ def test_random_choice_is_preserved_during_automatic_preparation(app):
 def test_only_remaining_current_code_reports_no_alternative_without_changes(app):
     guard = app.barcode_guard
     guard.apply_schema(schema_four(), 4)
-    guard.registry.reserve([code(format(n, '04b'), identity=str(n), experiment=guard.experiment.get(),
-                                 schema=schema_four()) for n in range(1, 16)])
+    for n in range(1, 16):
+        store_record(app, code(format(n, '04b'), identity=str(n), experiment=guard.experiment.get(), schema=schema_four()))
     guard.assign_unique()
     assert guard.check_manual()['bits'] == '0000'
     before = deepcopy((guard.fractions(), guard.registry.state))

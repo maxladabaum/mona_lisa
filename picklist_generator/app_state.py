@@ -20,8 +20,10 @@ def destination_geometry(plate_size=384):
     raise ValueError("Destination plate size must be 96 or 384.")
 
 
-def destination_wells(plate_size=384) -> List[str]:
+def destination_wells(plate_size=384, *, column_major=False) -> List[str]:
     rows, columns = destination_geometry(plate_size)
+    if column_major:
+        return ["{}{:02d}".format(row, column) for column in columns for row in rows]
     return ["{}{:02d}".format(row, column) for row in rows for column in columns]
 
 

@@ -102,7 +102,8 @@ def test_drift_estimation_omits_extra_columns_but_returns_independent_complete_d
     before = locs.copy()
 
     def undrift(data, *args, **kwargs):
-        assert list(data.columns) == ['frame', 'x', 'y']
+        assert list(data.columns) == ['frame', 'x', 'y', 'lpx', 'lpy']
+        np.testing.assert_array_equal(data[['lpx', 'lpy']], np.ones((8, 2)))
         assert data.frame.dtype == np.uint32
         result = data.copy()
         result['x'] -= 1

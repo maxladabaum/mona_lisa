@@ -4,6 +4,16 @@ import sys
 import pytest
 
 import destination_assignment
+import export_directory
+from itertools import count
+
+
+@pytest.fixture(autouse=True)
+def named_export_folders(monkeypatch):
+    # Existing export workflows now ask for a folder name after the parent picker.
+    # Tests of the prompt itself override this stub explicitly.
+    names = count(1)
+    monkeypatch.setattr(export_directory, 'ask_export_name', lambda *_args, **_kwargs: 'export_{}'.format(next(names)))
 
 
 @pytest.fixture(autouse=True)

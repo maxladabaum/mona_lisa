@@ -7,3 +7,4 @@ config.json
 destination_plate_state.json
 storage_state.json
 barcode_registry.json
+barcode_registry_backups/

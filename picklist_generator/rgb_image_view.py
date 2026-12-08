@@ -18,6 +18,7 @@ from tkinter import filedialog, messagebox, ttk
 from destination_assignment import (choose_destination_wells, assign_destination_wells, automatic_destination_wells,
                                     plate_run_groups, export_plate_picklists)
 from app_state import occupied_destination_wells, destination_wells, create_run_output_directory, record_transfers, save_json
+from export_directory import choose_new_export_directory
 from image_encoding import SUPPORTED_BARCODE_BITS, validate_supported_bit_count
 from shared_barcodes import validate_shared_schema
 from image_encoding import (
@@ -164,7 +165,7 @@ class RGBImageView(ttk.Frame):
         self.image_geometry = geometry(saved_scheme, active_image_columns=saved_canvas, barcode_schema=self.barcode_schema, validate_overlaps=False)
         self.geometry_summary = tk.StringVar()
         self.explanation = tk.StringVar()
-        self.auto_export_templates = tk.BooleanVar(value=app.config.get("image_auto_export_templates", True))
+        self.auto_export_templates = tk.BooleanVar(value=app.config.get("image_auto_export_templates", False))
         self.alignment_template_directory = None
         self.design_name = tk.StringVar()
         self.status = tk.StringVar(value="Upload an image to preview its designs.")
@@ -1843,69 +1844,20 @@ class RGBImageView(ttk.Frame):
     def _export(self):
         if not self.runs or self.saved:
             return
-        folder = filedialog.askdirectory(parent=self, title="Choose parent folder for image batch",
-                                         initialdir=self.output_root.get())
-        if not folder:
-            return
         try:
-            from PIL import Image
-            import numpy as np
             self._check_destinations()
             if hasattr(self.app, "barcode_guard"):
                 self.app.barcode_guard.reserve_runs(self.runs)
-            output = create_run_output_directory(Path(folder))
-            from alignment_template_export import export_alignment_templates
-            export_alignment_templates(output / "alignment_templates", self.snapshot, self.runs)
+            output = choose_new_export_directory(self, self.output_root.get())
+            if output is None:
+                return
             plate_exports = export_plate_picklists(output, self.runs)
             for run in self.runs:
                 run_dir = output / run["run_name"]
                 write_csv(run_dir / "picklist.csv", run["picklist"], PICKLIST_COLUMNS)
                 write_csv(run_dir / "mixing_recipe.csv", run["mixing_recipe"], ("Reagent", "Volume_uL"))
-            manifest = deepcopy(self.snapshot)
-            manifest["alignment_template_directory"] = "alignment_templates"
-            manifest["destination_plates"] = plate_exports
-            manifest["runs"] = [{key: run[key] for key in ("run_name", "destination_plate_name", "destination_wells", "transfer_count", "d_biotin", "id", "source_run_id", "barcode_experiment")} for run in self.runs]
-            save_json(output / "image_manifest.json", manifest)
-            pixel_rows = []
-            for design in self.snapshot["designs"]:
-                for site in design["image_sites"]:
-                    pixel_rows.append({"design": design["name"], "color": design["color"],
-                                       "encoding_scheme": design["encoding_scheme"], "barcode_code": design["barcode_code"],
-                                       "barcode_bits": "".join(map(str, design["bits"])),
-                                       "x_shift": design["x_shift"], "y_shift": design["y_shift"],
-                                       **{key: design[key] for key in ("quadrant", "quadrant_x", "quadrant_y", "local_x_shift", "local_y_shift", "local_x_states", "local_y_states", "quadrant_normalization_weight", "quadrant_offset_x_nm", "quadrant_offset_y_nm") if key in design},
-                                       **{key: value for key, value in site.items() if key != "rgb"},
-                                       "R": site["rgb"][0], "G": site["rgb"][1], "B": site["rgb"][2]})
-            write_csv(output / "pixel_assignments.csv", pixel_rows, list(pixel_rows[0]))
-            for key in ("binned_rgb", "quantized_rgb"):
-                raster = Image.new("RGB", (self.snapshot["geometry"]["columns"], self.snapshot["geometry"]["rows"]))
-                raster.putdata([tuple(pixel) for row in self.snapshot[key] for pixel in row])
-                if key == "quantized_rgb" and self.snapshot.get("color_processing", {}).get("linear_light"):
-                    from color_light import display_rgb
-                    raster = display_rgb(np.asarray(raster, dtype=float)/255, True)
-                rotation = self.snapshot["origami_rotation_degrees_clockwise"]
-                physical = physical_reference_raster(raster,self.snapshot["encoding_scheme"],rotation, self.snapshot["geometry"].get("active_image_columns"))
-                raster = raster.rotate(-rotation, expand=True)
-                raster.save(output / (key + ".png"))
-                physical.save(output / (key + "_physical.png"))
-            overlay_settings = self.snapshot["gaussian_reconstruction"]
-            light_options = {key: overlay_settings.get(key, False) for key in ("linear_light", "normalize_designs", "compensate_area")}
-            if self.snapshot.get("alignment_simulation"):
-                alignment = self.snapshot["alignment_simulation"]
-                model = AlignmentModel(self.snapshot["designs"], AlignmentSettings(**alignment["alignment"]),
-                                       overlay_settings["fwhm_nm"], overlay_settings["exposure"], seed=alignment["model_seed"], **light_options)
-                overlay = model.expected(self.snapshot["designs"])
-                example = model.example(self.snapshot["designs"], self.snapshot["alignment_example_seed"])
-                example.rgb.save(output / "alignment_example.png")
-                np.savez_compressed(output / "alignment_example_density.npz", density=example.density,
-                                    pixel_x_nm=example.metadata["raster_pixel_x_nm"], pixel_y_nm=example.metadata["raster_pixel_y_nm"])
-                render_gaussian_overlay(self.snapshot["designs"], model.fwhm, model.exposure, **light_options).rgb.save(output / "ideal_alignment.png")
-            else:
-                overlay = render_gaussian_overlay(self.snapshot["designs"], overlay_settings["fwhm_nm"], overlay_settings["exposure"], **light_options)
-            overlay.rgb.save(output / "gaussian_reconstruction.png")
-            np.savez_compressed(output / "gaussian_reconstruction_density.npz",
-                                density=overlay.density, pixel_x_nm=overlay.metadata["raster_pixel_x_nm"],
-                                pixel_y_nm=overlay.metadata["raster_pixel_y_nm"])
+            from rgb_image_export import export_image_artifacts
+            export_image_artifacts(output, self.snapshot, self.runs, plate_exports)
             self._commit()
             self.saved = True
             self.export_button.configure(state="disabled")
@@ -1939,6 +1891,10 @@ class RGBImageView(ttk.Frame):
                 item["source_image_rotation_degrees"] = 0
                 item["image_fit_mode"] = self.snapshot["fit_mode"]
                 state.setdefault("items", []).append(item)
+            # Save batch-wide provenance once; current stored designs remain authoritative.
+            state.setdefault("rgb_batches", {})[self.snapshot["batch_id"]] = {
+                key: deepcopy(value) for key, value in self.snapshot.items() if key != "designs"
+            }
             state["version"] = 2
             state["updated_utc"] = datetime.now(timezone.utc).isoformat()
             save_json(self.storage_path, state)

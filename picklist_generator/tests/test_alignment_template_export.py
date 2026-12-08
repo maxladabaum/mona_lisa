@@ -78,6 +78,8 @@ def test_prepare_auto_export_and_saved_batch(tmp_path,monkeypatch):
     app=picklist_app.PicklistApp(); app.withdraw()
     try:
         view=app.rgb_image_view
+        assert not view.auto_export_templates.get()
+        view.auto_export_templates.set(True)
         app.output_root.set(str(tmp_path/'outputs'))
         app.base_plate_picker.current(1)
         view.tile_count.set('1'); view._tile_count_changed()

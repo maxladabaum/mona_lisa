@@ -7,7 +7,8 @@ provides detailed source mappings, encoding options, and export conventions.
 Version **1.0.1** — corrected PAINT P1 and PAINT R1 row-15 replacement targets.
 
 Mona Lisa edition of the standard Echo picklist tools. The visible replacement
-tabs are PAINT P1, PAINT R1, and LowConc PAINT R1. R1 R/G/B targets are edited
+tabs include PAINT P1, PAINT R1, LowConc PAINT R1, and MK_fold, alongside the
+auxiliary replacement sets. R1 R/G/B targets are edited
 and saved exclusively in RGB Image. The RGB Image tab
 retains image encoding, Gaussian/alignment optimization, tiling comparisons,
 PDF exports, and similarity ranking/optimization.
@@ -112,6 +113,26 @@ RGB uses independent synthesis settings. Both workflows have separate minimum
 transfer and increment settings, defaulting to 25 nL. Manual tabs split each site's final target according to its retained
 percentage and account for the two stock concentrations. Color highlight opacity
 shows each site's replacement percentage; barcode sites stay fully on or off.
+
+**MK_fold** loads `replacement_sheets/MK_fold_replace.csv`, imported from
+`replacement_sheets/myoungseok_folding.tsv`, into separate **Down** and **Up**
+maps within its replacement tab. All 12 replacements use **Overhang well** as
+the transfer source on `MK_fold[1]`. **Ref. Well** identifies the original-layout
+book-base staple to replace, not the replacement source. Reference wells C19
+and D20 resolve to the logical keys K08 and H14, so they also work with the
+interleaved base plate. Down positions match the D anchor map; Up positions
+match the corrected PAINT R1 map and display columns 12 → 1. The H00 top-edge
+sites (L08 and C19) sit half a body-row pitch above H01. The maps include
+half-pitch rows (2.55 nm) to preserve that geometry in selection reports and
+templates; unconfigured sites are unavailable.
+
+MK_fold uses the auxiliary defaults of **200 µM stock** and **50 nM desired
+concentration**; the TSV does not specify stock concentration. Names are
+prefixed `MK_fold_`; original names, polarity, and reference wells are retained
+in the CSV. Its sequence field preserves the supplied **Body Sequence** only;
+the TSV does not supply the full overhang sequence. Selection percentages,
+per-site concentrations, clash checks, and stored selection exports work as
+for the other replacement sets.
 
 **miRNA** loads `replacement_sheets/miRNA_replace.csv` from the supplied Source [3]
 anchor sheet, using `Well` as the source well and normalized `Replace Well` as
@@ -254,8 +275,8 @@ you click **Make Picklist** and pass the check.
    selections targeting the same base well turn red with an × and are listed
    in the compatibility box. Use **Save selections PDF** to export one PDF
    report containing selected replacements from every used panel, including
-   panels that are not currently visible. The PDF is saved automatically in a
-   new timestamped folder beneath the configured Generated output root.
+   panels that are not currently visible. The PDF is saved automatically in the
+   configured Generated output root.
 4. Open **Run & Mixing Settings**. Confirm destination wells, volumes, plate
    names, and mixing inputs.
 5. Click **Generate Preview**. This calculates the picklist and mixing recipe
@@ -294,7 +315,8 @@ you click **Make Picklist** and pass the check.
    remain absent from both views after restarting. Saving or storing a new
    synthesis to the same plate name adds it back.
 7. Review the previews under **Results**. Choose **Save picklist + recipe** to
-   write the individual CSV files, or choose **Send to storage** and enter a run
+   choose a parent location and enter a name for a new export folder containing
+   the individual CSV files, or choose **Send to storage** and enter a run
    name without writing those individual files. Either action records the
    destination usage and advances the wells once. You can subsequently use the
    other action on the same preview without recording the transfers twice.
@@ -308,10 +330,45 @@ you click **Make Picklist** and pass the check.
    Select individual runs (Command/Ctrl-click for multiple), or
    click **Select all**, then click **Generate combined picklist + recipe**. The
    transfer rows are concatenated into one picklist per destination plate, while each run keeps
-   its own mixing-recipe CSV with the run name in its filename. Volumes are not
-   summed across runs. These files are written directly to **Generated output
-   root** in Settings, alongside selections PDFs. Re-exporting replaces files
-   with matching names in that folder.
+   its own mixing-recipe CSV in the **mixing_recipes/** subfolder, with the run
+   name in its filename. Manifest and barcode-map recipe links include this
+   relative subfolder path. Batch reagent
+   totals are also exported in **master_mix_recipe.csv**. Each export asks you
+   to choose a parent location and name a new folder. All picklists, recipes,
+   master-mix files and manifests are written into that folder. Existing folder
+   names are rejected to protect earlier exports. Cancelling either prompt
+   creates no export files. **Generated output root** supplies only the initial
+   picker location for picklist saving.
+   To supply fiducials, biotin, or other staples through a master mix, enable
+   **Omit source wells supplied in master mix** before generating. In the chooser,
+   filter by plate, well, or comments (for example `Fiducial` or `Biotin`), then
+   click wells to toggle omission or use **Omit all shown**. Each choice identifies
+   both the source plate and well and applies to all selected runs. Cancel stops
+   the export. At least one transfer must remain in each run.
+   Only exported copies are filtered; stored runs are unchanged. Each recipe
+   reduces **Staple mix (from picklist)** and lists the omitted source stocks as
+   separate **Master mix staple (200 uM)** rows, scaled to that recipe's staple
+   aliquot and converted from the saved working-stock concentration to **200 µM**.
+   These stocks use the saved staple buffer composition. TE, Mg, Na and water
+   are rebalanced to preserve the saved final composition and volume. Runs
+   without saved stock/mixing inputs must be regenerated before this conversion.
+   The manifest records omitted transfers, 200 µM stock locations, and manual addition
+   volumes; its transfer totals count only the remaining Echo transfers.
+   **master_mix_recipe.csv** lists the summed manual reagent volumes, including
+   every omitted staple's volume, 200 µM source plate/well, and original working
+   source plate/well. Standard PAINT R1 and D-Biotin stock locations are matched
+   by sequence; unknown 200 µM locations are explicitly left blank and identified
+   by sequence and working-source reference. Remaining Echo staples are excluded
+   from these manual totals. The **Common mix batch (uL)** column gives a shared
+   master mix using the minimum amount of each ingredient needed by any run;
+   **master_mix_per_run.csv** lists the individual top-ups. The **Total required**
+   column sums common mix and top-ups; do not pool it when amounts vary by run.
+   **master_mix_README.txt** gives the common aliquot volume and instructions.
+   Totals count each stored run's recipe once, even when its Echo pool spans
+   multiple destination wells. A second **Common mix batch 125% (uL)** column
+   provides 25% extra of every common-mix ingredient, including the 200 µM staple
+   additions. Prepare either the standard or 125% batch; keep the same per-run
+   aliquot and individual top-ups. Standard totals and top-ups include no excess.
    Runs that reuse the same destination plate and well cannot be combined.
    Every combined export also writes **storage_manifest.json** and
    **barcode_run_map.csv**. The JSON preserves each selected run's name and ID,
@@ -321,8 +378,8 @@ you click **Make Picklist** and pass the check.
    image-design metadata. The CSV provides one row per run/well with its run
    name, barcode, plate, and output filenames. Runs without saved barcode data
    are explicitly marked in the JSON and have blank barcode fields in the CSV.
-   Re-exporting replaces these manifests with the current selected runs and
-   their current barcodes, including any re-randomized assignments.
+   Re-exporting writes these manifests into a new named folder using the current
+   selected runs and their current barcodes, including re-randomized assignments.
    Both files report the total picklist volume delivered into each destination
    well in nL and µL. The JSON also includes totals per run and per plate.
    These totals sum the exported transfers only; separately added mixing
@@ -330,14 +387,30 @@ you click **Make Picklist** and pass the check.
 9. Use **Generate selections PDF** in Storage to create one large PDF for the
    selected runs. Every named run starts on a new page and includes all of its
    selected replacement panels. **Select all** includes every stored run. The
-   PDF is saved automatically in **Generated output root**, in the same folder
-   as combined picklists and mixing recipes. **Save selections PDF** in
+   PDF is saved automatically in **Generated output root**. **Save selections PDF** in
    Replacements also uses this folder.
 10. Individual CSV paths are shown in Settings; after a combined generation,
    the Storage tab reports its output folder and a confirmation shows the
     full path.
 
 ### Copy and paste stored runs
+
+To move existing runs while keeping their barcode identities, select them in
+**Storage** and click **Reassign destinations…**. Choose the first plate name,
+96 or 384 wells per plate, and a starting well. Runs are assigned in Storage
+order, skipping occupied wells and continuing onto numbered plates. The 96-well
+plates fill down columns: A01–H01, then A02–H02, through A12–H12. A run that
+uses several wells stays on one plate. For 240 single-well runs, three empty
+96-well plates receive 96, 96, and 48 runs.
+
+Review the plate allocation and save. Run names, barcode identities, RGB batch
+metadata, transfer volumes, and recipes are preserved. Old reservations are
+released, new destinations are saved in Storage and the barcode registry, and
+the destination diagrams use the new plate sizes. A backup is saved under
+`reassign_backups`; cancellation or a save failure leaves the original state.
+Export again from Storage to get updated picklists, manifests, and RGB alignment
+templates. Previously exported files are unchanged. An old prepared batch in the
+RGB tab is cleared so it cannot export stale destination assignments.
 
 In **Storage**, select one or more rows and click **Copy selected**, then
 **Paste at new wells…**. With the table focused, ⌘C/⌘V on Mac or Ctrl+C/Ctrl+V
@@ -356,6 +429,13 @@ After confirmation, a backup of Storage, plate usage, and the registry is saved
 under `rerandomize_backups` beside the state files. Repeated reassignment replaces
 the selected reservations instead of accumulating unused reservations. Export
 new picklists after reassignment; previously exported files are unchanged.
+The next Storage export regenerates the image manifest/codebook, barcode map,
+pixel assignments, and alignment-template PNGs/JSON using the new codes. RGB
+colors, XY placements, image intensities, and saved preview/alignment settings
+are preserved during barcode-only changes. Cached batch codebooks are refreshed
+even when only part of a batch is reassigned. Any old prepared batch in the RGB
+tab is cleared; export the updated bundle from Storage and load its new manifest
+and matching templates together in PAINT Analysis.
 Progress windows show the current run and completed-row count while preparing
 barcodes, then backup and save progress after confirmation. The work runs in
 the background so the window stays responsive. Wait for it to finish before
@@ -918,7 +998,7 @@ plate usage records and stored runs to avoid assigning occupied wells.
 
 **Prepare N runs** automatically exports PAINT Analysis alignment templates when
 **Automatically export PAINT alignment templates when preparing runs** is checked
-(enabled by default). Use **Open alignment templates** beside that checkbox to
+(unchecked by default). Use **Open alignment templates** beside that checkbox to
 open the resulting folder under the output root:
 `rgb_alignment_templates/<batch ID>/`.
 
@@ -963,7 +1043,31 @@ well to review its run, click it again to remove it, or use **Undo last** /
 for each well. Click **Use selected wells** after assigning all required wells.
 Cancelling leaves any previously prepared batch intact.
 
-**Save image batch** creates a dated folder with the complete batch.
+**Save image batch** asks for a parent location and a new folder name, then saves
+the complete batch there, including `image_manifest.json`. Existing folder names
+are rejected; cancelling either prompt leaves the prepared batch available.
+
+**Generate combined picklist + recipes** in Storage also exports the complete
+RGB image bundle whenever selected runs originated from an RGB image. You do not
+need to return to the RGB tab or use **Save image batch** separately. It includes
+`image_manifest.json`, `alignment_templates/`, `pixel_assignments.csv`, binned and
+quantized previews, Gaussian previews/density arrays, and saved alignment simulation
+previews when available. Mixing recipes remain in `mixing_recipes/`, and the image
+bundle refers to the combined Storage picklists with any master mix exclusions applied.
+
+One RGB batch exports at the folder root. Multiple batches or repeat syntheses
+export separately under `rgb_batches/batch_01/`, `batch_02/`, etc.; `storage_manifest.json`
+and `RGB_README.txt` list their image manifests. In PAINT Analysis, load the appropriate
+`image_manifest.json` and its matching alignment templates. Manual runs can be exported
+alongside RGB runs without becoming part of the image reconstruction.
+
+Exports use the selected runs' current barcode assignments, colors, and XY placements,
+including codes reassigned in Storage. A partial selection exports only those designs
+and marks the manifest as partial; missing designs contribute zero to reconstructed
+previews. Older stored RGB runs also work without the original source image file:
+source samples are recovered from stored pixels. If older/edited runs no longer have
+their original preview settings, Gaussian previews use defaults, recorded in the
+manifest. Newly stored batches retain their batch-wide source arrays and settings.
 
 For recipes alone, use **Save mixing recipe batch…** beside **Save image batch…**
 after preparing runs. It creates a dated folder with one `mixing_recipe.csv` per
@@ -1527,31 +1631,34 @@ Exhaustion is reported rather than reusing a reserved code.
 Enable **Assign a unique barcode automatically when preparing a run** to assign
 a random available code when using **Make Picklist** or generating a preview. This also enables
 manual barcode protection and is remembered across launches. A code remains
-available to its preview until saved/stored; subsequent runs choose another
+available to its preview until stored; subsequent runs choose another
 unused code at random. Both the button and automatic preparation avoid every assigned
-barcode in Storage, including other experiments, and active reservations in
-the current experiment. Physical bit patterns are checked as well as bit strings
+barcode in Storage, including other experiments. Physical bit patterns are checked as well as bit strings
 so reordering groups cannot hide a collision. Choose 4–8 bits to match the schema.
 
-RGB preparation and barcode-enabled manual picklist generation reject reserved codes. Saving or
-storing either workflow rechecks and reserves its codes; recipe-only export does
-not reserve codes. Codes from existing RGB storage are registered automatically
-on startup in their saved experiment (or `Default` for older runs). Old manual
-runs without barcode metadata cannot be reconstructed automatically; import a
-complete log for those runs before assuming their codes are free.
+**Storage is the repository for used codes.** RGB preparation and barcode-enabled
+manual picklist generation check the codes of stored runs. Storing a run reserves
+its code; removing it from Storage releases the reservation automatically. Saving
+picklists, image batches, or recipes without storing the runs does not reserve codes.
+The app reconciles the registry on startup, after Storage changes, and before barcode
+checks, releasing old saved/imported reservations that have no matching stored run.
+Codes still in Storage stay protected, even if a registry entry was previously
+released manually. RGB records without explicit barcode metadata are reconstructed
+in their saved experiment (or `Default` for older runs). Older manual runs without
+barcode metadata must be regenerated and stored with barcodes to protect their codes.
 
-**Import used codes…** accepts `image_manifest.json` and exported registry JSON,
-adding their active records to the currently named experiment. RGB manifests
+**Import barcode history…** accepts `image_manifest.json` and exported registry JSON,
+adding their records to the currently named experiment's history. RGB manifests
 include source run identities, schema, bits, and destinations. Reimporting the
-same runs does not duplicate reservations. Imports record existing usage, even
-if it contains collisions; subsequent checks report those reservations.
+same runs does not duplicate reservations. Imported records absent from Storage
+are released automatically; importing history alone does not reserve codes.
 
 **Registry…** lists reservations with run, code, destination plate/wells, origin,
-and release state. **Export registry…** writes a portable log. **Release selected
-reservation…** releases its registry reservation after confirmation and retains an audit
-event. A code still present in Storage remains unavailable for new assignments.
-Deleting a stored run or starting a fresh destination plate does not release
-its barcode. Local reservations and release history persist in
+and release state. **Export registry…** writes a portable log. **Show released
+history only** filters the audit log. Release is automatic when runs leave Storage;
+no separate registry cleanup is needed. Deleting or resetting a destination plate
+keeps its stored runs, so their codes remain used until those runs are removed from
+Storage. Clipboard copies do not independently reserve codes. Local reservations and release history persist in
 `barcode_registry.json` beside `storage_state.json`.
 
 The comparison uses physical bit-site groups and ON sites, not schema names or

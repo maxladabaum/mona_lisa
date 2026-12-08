@@ -5,9 +5,9 @@ import re
 from app_state import destination_wells, destination_geometry
 
 
-def allocate_destination_plates(runs, plate, plate_size, available, occupied=None):
+def allocate_destination_plates(runs, plate, plate_size, available, occupied=None, *, column_major=False):
     """Pack whole designs onto plates, respecting existing usage on every plate."""
-    valid = destination_wells(plate_size)
+    valid = destination_wells(plate_size, column_major=column_major)
     remaining = list(available)
     if len(set(remaining)) != len(remaining) or set(remaining) - set(valid):
         raise ValueError('Available destination wells must be unique valid plate positions.')

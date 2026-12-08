@@ -328,6 +328,55 @@ recovery folder only after saving and checking the final analysis. Checkpoints
 protect progress but do not make the pipeline fully disk-backed: source data and
 combined results still consume RAM.
 
+### Queue tiled analysis across multiple images
+
+Use **Image Queue…**, beside **Save Analysis…** and **Load Analysis…** in the
+Classification tab, to process several acquisitions of the same sample. The
+**Multi-image Analysis Queue…** shortcut is also available in Identify Step 5.
+Validate Steps 1–4 on one image first. Each queue uses a saved copy of those
+classification templates, thresholds, alignment settings, source filters, and
+ROI tile dimensions for every image.
+
+1. Add each localization file (`.csv`, `.h5`, or `.hdf5`) with its corresponding
+   drift CSV using **Add image + drift…**. Use **Move up/down** to set the order.
+   Alternatively, **Import pairs CSV…** accepts `image,drift` columns. Relative
+   paths resolve against the CSV's directory:
+
+   ```csv
+   image,drift
+   image_1.hdf5,image_1_drift.csv
+   image_2.hdf5,image_2_drift.csv
+   ```
+
+2. Set the physical field width and height; the default is **110 × 110 µm**.
+   Each image uses its own pixel calibration from its metadata, with the
+   validated image's calibration as fallback. The queue uses the same ROI tile
+   size and includes partial tiles along the field edges.
+3. Click **Start queue…** and choose an output location. An external drive is
+   useful for large datasets. A new `paint-queue-*` folder stores the queue,
+   shared settings, and one subfolder per acquisition.
+
+For each image, the queue reads the original localizations, applies that image's
+drift file, rebuilds linked events if the validated source uses linking, and runs
+tiled classification. Drift files must cover the acquisition's frame range.
+Previously corrected development caches and another image's detections are not
+used. Image pairs run sequentially; completed images' arrays are released before
+the next image is prepared.
+
+**Pause after current tile** saves progress. **Open saved queue… → Resume queue**
+reopens a queue after restarting the app, skips completed images, and restores
+saved tiles for the interrupted image. An error, including low startup-disk
+space, stops the queue and leaves later images pending. **Selected details**
+shows the cause. **Replace unstarted pair…** can correct a bad input pair before
+its image snapshot has been saved. Once a snapshot exists, resuming uses its
+embedded coordinates and drift correction; use a new queue to change those inputs.
+
+**View selected image…** opens that acquisition's saved tiled results. Its output
+folder is also compatible with **View Completed Tiles…** and **Resume Tiled
+Analysis…**. `summary.csv` records per-image class counts; `total_counts.csv`
+sums counts from completed images only. These are pooled observations across
+acquisitions; image coordinates and per-image results remain separate.
+
 ## Render And Drift
 
 The map uses Picasso Render directly:
@@ -351,6 +400,44 @@ After correction, click **Save Drift CSV…** in the Drift Correction panel to e
 the current trace as `Frame`, `x-drift (nm)`, `y-drift (nm)`, and optional
 `z-drift (nm)`. The export preserves frame numbers and the displacement actually
 subtracted during correction; it does not reset the trace to zero.
+The CSV starts with a `# paint-analysis-drift-metadata:` JSON comment recording
+the applied method and settings (segmentation, AIM distances, RCC lattice pitch),
+source file, pixel calibration, frame count, application/export timestamps, and
+filtered-selection context when used. Settings are captured when correction
+runs, so later control edits do not change the metadata of an existing trace.
+Imported drift metadata is retained as provenance. Older sessions without
+recorded settings are explicitly marked as unavailable.
+The app and multi-image queue accept both these files and older plain CSVs.
+For external Python analysis, use `pandas.read_csv(path, comment="#")` to skip
+the metadata comment and read the numerical table.
+
+Click **Show Drift Plot**, directly below **Apply Drift Correction**, to open a
+window plotting x drift (blue) and y drift (orange, dashed) against frame number
+in nanometers. An open plot updates after each correction. It shows the actual
+displacement subtracted from the raw coordinates, preserving the trace's offset
+and sign, and uses the loaded file's camera pixel size. Its toolbar supports zoom,
+pan, and saving the figure. This works for RCC, AIM, filtered drift estimates,
+imported drift CSVs, and restored corrections. Loading a new file or applying
+`none` clears the previous trace.
+
+To estimate drift using histogram-filtered localizations:
+
+1. Apply an initial correction (choose `none` to start from raw coordinates).
+2. Set the histogram gates, ROI scope, and frame range. Choose **Raw map** or
+   **Corrected map** as the filtered map source, then **Apply Histogram Filters**.
+3. Choose `rcc` or `aim` and click **Apply Drift from Filtered Locs**.
+
+This uses the exact selection from the last applied filters, looks up those
+localizations in the original raw table, and estimates a new drift trace. The
+trace is applied once to **all original localizations**, replacing the previous
+correction. The correction label reports how many localizations were used.
+Changing a gate requires applying the histogram filters again before rerunning.
+Linked-event maps are not supported as drift-estimation sources. Filters must
+retain localizations throughout the recording; empty time segments produce an
+error asking you to widen the selection or adjust segmentation. If AIM's first
+retained localization is after frame zero, earlier frames use its first estimated
+drift value. After correction, reapply histogram filters to rebuild the filtered
+map. The normal **Apply Drift Correction** button always uses all localizations.
 
 To estimate drift from a spatial crop and apply it to the full acquisition:
 
@@ -688,7 +775,11 @@ Display-only grid-vs-blob ΔBIC fitting is deferred in this
 mode because it does not affect acceptance or classification. The per-template
 probabilities shown for decisions are normalized only over fits that passed all
 gates; diagnostics retain separate raw pre-gate probabilities. `Origami type counts`
-plots the assigned count for every template plus an unclassified count. The
+plots the assigned count for every template plus an unclassified count. Full
+template names wrap beneath the bars, with at most 12 types per page (fewer in
+narrow plots). Use the arrows, page number and **Go**, or **First page** below
+the plot to navigate. Pages retain the custom x-axis order and share the same
+count scale; the title reports totals across all types. The
 `Classification view` selector switches the identification overview to one
 template at a time; building the fast overlay from that selection produces its
 own aligned-density, gallery, site-assignment, and occupancy views. Completed
@@ -813,7 +904,7 @@ arrow buttons navigate ROI-sized validation/inspection windows rather than
 individual template matches; previously inspected windows are retained for
 backward navigation. `Validation ROI` returns to the original validated window.
 The same ROI navigation is available in `Coarse identification density`, where
-each window displays its own cached picker density and connected components.
+each window displays its own cached picker density and labeled candidate footprints.
 Zooming or panning either the loaded-source preview or the identified-template
 view rerenders the visible density from the exact filtered or linked source
 localizations. Its sampling follows
@@ -853,9 +944,12 @@ the overview and can be toggled without rerunning identification.
    immediately without a separate render button. The viewer displays one
    selected result at a time. After identification, `View Coarse
    Density Map` (also available as `Coarse identification density` in the Plot menu)
-   shows the Gaussian-smoothed picker bins beside the thresholded bins colored
-   by connected candidate region, making the effects of `Pick bin`, `Min
-   density`, and `Connect` directly visible. The other choices include the cached identification with a dynamically rerendered template-match density preview,
+   shows labeled candidate footprints on a brightness-scaled density overview.
+   Click a footprint or its C-number to inspect that candidate's localizations
+   and coarse fiducial template in the right panel; yellow marks the selection.
+   These are Step 1 candidates, pending Step 2 alignment. `Show density threshold`
+   optionally adds the cyan threshold contours and is off by default. Older saved
+   results without coarse poses show localization bounds instead. The other choices include the cached identification with a dynamically rerendered template-match density preview,
    preview, paged individual aligned origamis, per-origami site assignments,
    a selected-origami detail view, aligned density, integrated density per site, mean site counts,
    or site occupancy. `Integrated density per site`
@@ -953,7 +1047,8 @@ alignment at the cost of memory and processing time.
 automatic contrast convention used for map display (`1` is the bright end of
 the scale). Only bins at or above this value seed origami identification. Raise
 it to suppress sparse background bridges; lower it if dim real origamis vanish.
-The cyan contour in the identification preview shows this cutoff. Original
+Enable `Show density threshold` to see this cutoff as cyan contours in the
+identification preview. Original
 coordinates near each dense object—not the binned coordinates—are retained for
 alignment and site counting. The default is `0.10`; tune it for each dataset's
 contrast.

@@ -1,0 +1,15 @@
+{
+  "destination_plates": [
+    {
+      "destination_plate_name": "Destination[1]",
+      "destination_plate_size": 384,
+      "picklist": "picklist_combined.csv",
+      "run_names": [
+        "smile_v3",
+        "smile_v1",
+        "smile_v2"
+      ],
+      "well_count": 9
+    }
+  ]
+}

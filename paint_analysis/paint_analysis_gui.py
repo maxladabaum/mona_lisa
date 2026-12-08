@@ -14,11 +14,14 @@ import re
 import sys
 import threading
 import tempfile
+import textwrap
 import traceback
 import gc
 import uuid
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
+from copy import deepcopy
+from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
@@ -51,7 +54,7 @@ from tile_checkpoint import TileCheckpoint, checkpoint_lock, load_checkpoint_run
 import classification_compute as compute
 from origami_analysis import iter_sparse_site_evidence
 from tiled_aggregation import StreamingTileResults, SEQUENCE_PARAMS
-from saved_reclassification import unclassified_subset, merge_unclassified_results
+from saved_reclassification import unclassified_subset, merge_unclassified_results, STATIC_PICK_FIELDS
 
 from origami_review import (review_tables, review_filter_options, review_mask, threshold_sweep,
                            plot_evidence, plot_sweep, plot_full_detail)
@@ -96,7 +99,9 @@ from origami_analysis import (
     supported_site_centroids,
     supported_site_spacing_errors,
 )
-from drift_analysis import undrift_rcc_with_lattice_suppression, memory_bounded_aim
+from drift_analysis import undrift_rcc_with_lattice_suppression, memory_bounded_aim, prepare_rcc_localizations
+from error_dialog import show_analysis_error
+from coarse_candidate_preview import CoarseCandidatePreview
 
 import tkinter as tk
 from tkinter import colorchooser, filedialog, messagebox, simpledialog, ttk
@@ -177,7 +182,7 @@ ORIGAMI_TRANSIENT_PIPELINE_KEYS = (
 
 
 ANALYSIS_STATE_FIELDS = (
-    "loaded", "corrected_locs", "linked_locs", "drift", "correction_label",
+    "loaded", "corrected_locs", "linked_locs", "drift", "drift_metadata", "correction_label",
     "linked_source_count", "linked_roi_nm", "linked_params", "linked_source_name", "linked_scope_name",
     "roi_nm", "hist_filter_bounds", "origami_source_points_nm", "origami_source_locs",
     "origami_loaded_source_label", "origami_loaded_source_path", "origami_loaded_roi_nm",
@@ -190,6 +195,7 @@ ANALYSIS_STATE_FIELDS = (
     "origami_multi_template_overlay_results", "origami_multi_template_unclassified_count",
     "origami_multi_template_unclassified_centers_nm", "origami_multi_template_unclassified_details",
     "origami_staged_candidates", "origami_staged_candidate_signature",
+    "origami_staged_candidate_poses", "origami_coarse_selected_index",
     "origami_source_candidate_fingerprint", "origami_type_count_order",
     "origami_selected_index", "origami_selected_match_index", "origami_gallery_view_limits",
     "origami_composite_configuration",
@@ -1951,6 +1957,10 @@ def save_development_session_cache(
             handle.attrs["info"] = json.dumps(loaded.info, default=_cache_json_default)
             handle.attrs["metadata"] = json.dumps(loaded.metadata, default=_cache_json_default)
             handle.attrs["correction_label"] = str(correction_label)
+            if drift is not None:
+                handle.attrs["drift_metadata"] = json.dumps(
+                    drift.attrs.get("drift_metadata") or build_drift_metadata(loaded, settings, correction_label, drift),
+                    default=_cache_json_default, allow_nan=False)
             _write_cached_dataframe(handle, "raw_locs", loaded.locs)
             _write_cached_dataframe(handle, "corrected_locs", corrected_locs)
             if drift is not None:
@@ -2003,6 +2013,12 @@ def load_development_session_cache(
                 metadata=json.loads(str(handle.attrs["metadata"])),
             )
             drift = pd.DataFrame.from_records(np.asarray(handle["drift"])) if "drift" in handle else None
+            drift_metadata = None
+            if drift is not None:
+                drift_metadata = (json.loads(str(handle.attrs["drift_metadata"])) if "drift_metadata" in handle.attrs
+                                  else build_drift_metadata(loaded, settings, str(handle.attrs["correction_label"]),
+                                                            drift, record_time=False))
+                drift.attrs["drift_metadata"] = drift_metadata
             cached_map = None
             if "corrected_map" in handle:
                 map_group = handle["corrected_map"]
@@ -2020,6 +2036,7 @@ def load_development_session_cache(
                 "loaded": loaded,
                 "locs": pd.DataFrame.from_records(np.asarray(handle["corrected_locs"])),
                 "drift": drift,
+                "drift_metadata": drift_metadata,
                 "label": str(handle.attrs["correction_label"]),
                 "source_path": source_path,
                 "restored_from_cache": True,
@@ -2524,13 +2541,48 @@ DRIFT_COLUMN_ALIASES: dict[str, tuple[str, bool]] = {
 }
 
 
+DRIFT_METADATA_PREFIX = "# paint-analysis-drift-metadata: "
+
+
+def read_drift_csv_metadata(path: Path) -> dict[str, Any]:
+    """Read optional JSON comment metadata without changing numerical import."""
+    with Path(path).open(encoding="utf-8-sig") as stream:
+        for line in stream:
+            if line.startswith(DRIFT_METADATA_PREFIX):
+                try:
+                    metadata = json.loads(line[len(DRIFT_METADATA_PREFIX):])
+                except ValueError as exc:
+                    raise ValueError("Drift CSV contains invalid metadata JSON.") from exc
+                if not isinstance(metadata, dict):
+                    raise ValueError("Drift CSV metadata must be a JSON object.")
+                return metadata
+            if line.strip() and not line.startswith("#"):
+                break
+    return {}
+
+
+def build_drift_metadata(loaded, settings, label, drift, *, record_time=True):
+    metadata = dict(software="PaintAnalysis", software_version=APP_VERSION,
+                    source_file=str(loaded.path), pixel_size_nm=float(loaded.info[0]["Pixelsize"]),
+                    frame_count=int(loaded.info[0]["Frames"]), correction_label=str(label),
+                    settings=deepcopy(settings), source_roi_nm=roi_file_viewport_nm(loaded),
+                    estimation_scope="filtered localizations" if settings.get("estimation_selection") else
+                                     "imported drift file" if settings.get("method") == "file" else "all loaded localizations")
+    if record_time:
+        metadata["applied_at_utc"] = datetime.now(timezone.utc).isoformat()
+    if settings.get("method") == "file" and drift is not None and drift.attrs.get("drift_metadata"):
+        metadata["imported_drift_metadata"] = deepcopy(drift.attrs["drift_metadata"])
+    return metadata
+
+
 def read_drift_csv(path: Path, frame_count: int, pixel_size_nm: float) -> pd.DataFrame:
     if frame_count < 1:
         raise ValueError("Localization metadata must contain at least one frame.")
     if not np.isfinite(pixel_size_nm) or pixel_size_nm <= 0:
         raise ValueError("Pixel size must be a positive finite number.")
 
-    header = pd.read_csv(path, nrows=0)
+    metadata = read_drift_csv_metadata(path)
+    header = pd.read_csv(path, nrows=0, comment="#")
     selected: dict[str, tuple[str, bool]] = {}
     mapped_targets: set[str] = set()
     for source_name in header.columns:
@@ -2546,7 +2598,7 @@ def read_drift_csv(path: Path, frame_count: int, pixel_size_nm: float) -> pd.Dat
             f"{', '.join(sorted(missing_columns))}. Expected Frame and x/y drift columns."
         )
 
-    drift = pd.read_csv(path, usecols=list(selected)).rename(
+    drift = pd.read_csv(path, usecols=list(selected), comment="#").rename(
         columns={name: mapped[0] for name, mapped in selected.items()}
     )
     for column in drift.columns:
@@ -2580,10 +2632,13 @@ def read_drift_csv(path: Path, frame_count: int, pixel_size_nm: float) -> pd.Dat
         if is_nm and target_name in drift.columns:
             drift[target_name] = drift[target_name].to_numpy(dtype=float) / float(pixel_size_nm)
     drift.index.name = "frame"
+    if metadata:
+        drift.attrs["drift_metadata"] = metadata
     return drift
 
 
-def export_drift_csv(drift: pd.DataFrame, destination: Path, frame_count: int, pixel_size_nm: float) -> int:
+def export_drift_csv(drift: pd.DataFrame, destination: Path, frame_count: int, pixel_size_nm: float,
+                     *, metadata: dict[str, Any] | None = None) -> int:
     """Save the applied per-frame displacement in nanometers, without rebasing it."""
     table = pd.DataFrame(drift).copy()
     if table.empty or not {"x", "y"}.issubset(table.columns):
@@ -2596,11 +2651,17 @@ def export_drift_csv(drift: pd.DataFrame, destination: Path, frame_count: int, p
         if axis in table:
             output[f"{axis}-drift (nm)"] = pd.to_numeric(table[axis], errors="raise").to_numpy(dtype=float) * pixel_size_nm
     destination = Path(destination)
+    provenance = deepcopy(metadata if metadata is not None else drift.attrs.get("drift_metadata", {}))
+    provenance.update(format="paint-analysis-drift-v1", displacement_units="nm", frame_index_base=0,
+                      pixel_size_nm=float(pixel_size_nm), frame_count=int(frame_count),
+                      exported_at_utc=datetime.now(timezone.utc).isoformat())
+    metadata_json = json.dumps(provenance, ensure_ascii=False, allow_nan=False, default=_cache_json_default)
     temporary_path = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", dir=destination.parent,
                                          encoding="utf-8", newline="", delete=False) as handle:
             temporary_path = Path(handle.name)
+            handle.write(DRIFT_METADATA_PREFIX + metadata_json + "\n")
             output.to_csv(handle, index=False)
         # Use the importer itself to verify finite values and complete frame coverage
         # before atomically replacing an existing export.
@@ -2624,6 +2685,16 @@ def apply_drift_file(
     if localization_frames.size and int(localization_frames.max()) >= frame_count:
         raise ValueError("Localization frame numbers exceed the frame count in the loaded metadata.")
 
+    return apply_drift_trace(locs, drift), drift
+
+
+def apply_drift_trace(locs: pd.DataFrame, drift: pd.DataFrame) -> pd.DataFrame:
+    """Apply a frame-indexed trace without modifying the original table."""
+    localization_frames = locs["frame"].to_numpy(dtype=np.int64, copy=False)
+    if localization_frames.size and (localization_frames.min() < 0 or localization_frames.max() >= len(drift)):
+        raise ValueError("The drift trace does not cover all localization frames.")
+    if not {"x", "y"}.issubset(drift) or not np.isfinite(drift.to_numpy()).all():
+        raise ValueError("Drift estimation did not produce a finite x/y trace. Adjust the filters or segmentation.")
     corrected = locs.copy()
     x_dtype = corrected["x"].dtype if np.issubdtype(corrected["x"].dtype, np.floating) else float
     y_dtype = corrected["y"].dtype if np.issubdtype(corrected["y"].dtype, np.floating) else float
@@ -2632,7 +2703,7 @@ def apply_drift_file(
     if "z" in corrected.columns and "z" in drift.columns:
         z_dtype = corrected["z"].dtype if np.issubdtype(corrected["z"].dtype, np.floating) else float
         corrected["z"] = corrected["z"].to_numpy(dtype=z_dtype) - drift["z"].to_numpy(dtype=z_dtype)[localization_frames]
-    return corrected, drift
+    return corrected
 
 
 def finite_values(values: np.ndarray) -> np.ndarray:
@@ -3043,7 +3114,7 @@ def apply_drift_correction(
             )
         else:
             drift, corrected_locs = postprocess.undrift(
-                locs_for_picasso,
+                prepare_rcc_localizations(locs_for_picasso),
                 info,
                 int(segmentation),
                 display=False,
@@ -3078,6 +3149,68 @@ def apply_drift_correction(
         return restore_columns(corrected_locs), drift, f"Picasso AIM, segmentation={segmentation} frames, intersect={aim_intersect_nm:g} nm, ROI={aim_roi_nm:g} nm"
 
     raise ValueError(f"Unknown drift correction method: {method}")
+
+
+def apply_filtered_drift_correction(
+    locs: pd.DataFrame,
+    info: list[dict[str, Any]],
+    selected_index: pd.Index,
+    settings: dict[str, Any],
+    progress_callback: Any | None = None,
+) -> tuple[pd.DataFrame, pd.DataFrame, str]:
+    """Estimate from selected raw rows, then correct the complete raw table."""
+    method = settings["method"]
+    if method not in {"rcc", "aim"}:
+        raise ValueError("Choose RCC or AIM to estimate drift from filtered localizations.")
+    if len(selected_index) == 0:
+        raise ValueError("No localizations passed the histogram filters. Widen the filters and apply them again.")
+    if not locs.index.is_unique or not selected_index.is_unique or not selected_index.isin(locs.index).all():
+        raise ValueError("The filtered selection no longer matches the source. Apply Histogram Filters again.")
+    # Index identity maps the displayed corrected selection back to raw rows.
+    # Never estimate from already corrected coordinates or linked event centers.
+    estimation_columns = [name for name in ("frame", "x", "y", "z", "lpx", "lpy") if name in locs]
+    selected = locs.loc[selected_index, estimation_columns].copy()
+    frames = int(info[0]["Frames"])
+    segmentation = int(settings["segmentation"])
+    if segmentation <= 0 or frames / segmentation < 4:
+        raise ValueError("RCC/AIM needs at least four time segments. Use a positive, smaller segmentation value.")
+    bounds = (np.linspace(0, frames - 1, int(round(frames / segmentation)) + 1, dtype=np.int64)
+              if method == "rcc" else np.append(np.arange(0, frames, segmentation), frames))
+    frame_values = selected["frame"].to_numpy(dtype=np.int64)
+    if frame_values.min() < 0 or frame_values.max() >= frames:
+        raise ValueError("Filtered localization frames are outside the acquisition frame range.")
+    counts, _ = np.histogram(frame_values[frame_values < bounds[-1]], bins=bounds)
+    if np.any(counts == 0):
+        raise ValueError(
+            "The filtered selection leaves empty drift time segments. Widen the histogram filters or "
+            "frame range, or increase segmentation while keeping at least four segments."
+        )
+    first_frame = 0
+    if method == "aim":
+        # Picasso AIM rebases time to the first retained frame. Make that
+        # origin explicit, then restore the full acquisition timeline below.
+        first_frame = int(frame_values.min())
+        selected["frame"] = selected["frame"] - first_frame
+    if progress_callback is not None:
+        progress_callback(f"Estimating {method.upper()} drift from {len(selected):,} of {len(locs):,} localizations...")
+    _corrected_subset, drift, label = apply_drift_correction(
+        selected, info, method, segmentation,
+        settings["aim_intersect_nm"], settings["aim_roi_nm"], progress_callback,
+        settings["rcc_lattice_pitch_nm"],
+    )
+    if drift is None:
+        raise ValueError("Filtered drift estimation did not return a drift trace.")
+    if len(drift) != frames:
+        raise ValueError("The estimated drift trace does not cover the full recording.")
+    del _corrected_subset, selected
+    if first_frame:
+        drift = pd.concat([drift.iloc[[0] * first_frame], drift.iloc[:frames - first_frame]], ignore_index=True)
+        if progress_callback is not None:
+            progress_callback(f"Frames before {first_frame} use the first estimated AIM drift value.")
+    if progress_callback is not None:
+        progress_callback("Applying the filtered drift estimate to all original localizations...")
+    corrected = apply_drift_trace(locs, drift)
+    return corrected, drift, f"{label}; estimated from {len(selected_index):,}/{len(locs):,} filtered localizations"
 
 
 def render_picasso_map(
@@ -3945,6 +4078,7 @@ class PaintAnalysisApp(tk.Tk):
         self.linked_source_name = "Corrected map"
         self.linked_scope_name = "Selected ROI"
         self.drift: pd.DataFrame | None = None
+        self.drift_metadata: dict[str, Any] | None = None
         self.correction_label = "No drift correction"
         self.roi_nm: tuple[float, float, float, float] | None = None
         self.roi_patch = None
@@ -4115,6 +4249,9 @@ class PaintAnalysisApp(tk.Tk):
         self.origami_gallery_max_rms = tk.StringVar(value="")
         self.origami_gallery_page_label = tk.StringVar(value="Page 1/1")
         self.origami_gallery_page_count = 1
+        self.origami_type_count_page = tk.IntVar(value=1)
+        self.origami_type_count_page_label = tk.StringVar(value="Page 1/1")
+        self.origami_type_count_page_count = 1
         self.origami_gallery_current_indices = np.empty(0, dtype=int)
         self.origami_gallery_tile_hitboxes: list[tuple[float, float, float, float, int]] = []
         self.origami_selected_index: int | None = None
@@ -4142,6 +4279,9 @@ class PaintAnalysisApp(tk.Tk):
         self.origami_identification_running = False
         self.origami_staged_candidates: tuple[Any, ...] | None = None
         self.origami_staged_candidate_signature: tuple[Any, ...] | None = None
+        self.origami_staged_candidate_poses: list[dict[str, np.ndarray]] = []
+        self.origami_coarse_selected_index = 0
+        self.origami_coarse_preview = None
         self.origami_source_candidate_fingerprint = ""
         self.origami_staged_status = tk.StringVar(
             value="Run Step 1, then continue through alignment, digital pixels, classification, and optional tiling."
@@ -4319,7 +4459,17 @@ class PaintAnalysisApp(tk.Tk):
         ttk.Button(drift_box, text="Load Drift CSV", command=self.load_drift_file).grid(row=6, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         ttk.Label(drift_box, textvariable=self.drift_file_label, wraplength=250).grid(row=7, column=0, columnspan=2, sticky="ew", pady=(4, 0))
         ttk.Button(drift_box, text="Apply Drift Correction", command=self.apply_correction).grid(row=8, column=0, columnspan=2, sticky="ew", pady=(8, 0))
-        ttk.Button(drift_box, text="Save Drift CSV…", command=self.save_drift_file).grid(row=9, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        ttk.Button(drift_box, text="Show Drift Plot", command=self._show_drift_plot).grid(row=9, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        filtered_drift_button = ttk.Button(
+            drift_box, text="Apply Drift from Filtered Locs",
+            command=lambda: self.apply_correction(use_filtered=True),
+        )
+        filtered_drift_button.grid(row=10, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        WidgetTooltip(filtered_drift_button,
+                      "Estimate RCC/AIM from the last applied histogram selection, including its ROI and frame range. "
+                      "Uses original coordinates and applies the drift to all localizations. "
+                      "Choose Raw map or Corrected map when applying histogram filters.")
+        ttk.Button(drift_box, text="Save Drift CSV…", command=self.save_drift_file).grid(row=11, column=0, columnspan=2, sticky="ew", pady=(6, 0))
 
         render_box = ttk.LabelFrame(sidebar, text="Render Settings", padding=10)
         render_box.grid(row=5, column=0, sticky="ew", pady=(0, 10))
@@ -4965,7 +5115,7 @@ class PaintAnalysisApp(tk.Tk):
         )
         ttk.Label(
             coarse_group,
-            text="Template-guided detection checks the calibrated bright-fiducial geometry. Each connected blue-outlined cluster supplies at most one candidate for alignment. Without a template, density detection joins bright bins using Signal gap. Run Step 1 again after changing detection inputs.",
+            text="Template-guided detection checks the calibrated bright-fiducial geometry. Each connected density cluster supplies at most one candidate for alignment. Click a labeled footprint in the preview to inspect its localizations. Without a template, density detection joins bright bins using Signal gap. Run Step 1 again after changing detection inputs.",
             wraplength=245,
         ).grid(row=7, column=0, columnspan=2, sticky="w", pady=(5, 0))
         self.origami_run_candidates_button = ttk.Button(
@@ -5288,6 +5438,8 @@ class PaintAnalysisApp(tk.Tk):
             tile_box, text="Continue Paused Analysis", command=self.continue_tiled_analysis)
         self.origami_continue_tiles_button.grid(row=11, column=0, columnspan=2, sticky="ew", pady=(5, 0))
         self.origami_continue_tiles_button.state(["disabled"])
+        ttk.Button(tile_box, text="Multi-image Analysis Queue…", command=self._open_image_analysis_queue).grid(
+            row=12, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         step_progress(tile_box, 4, 5)
         ttk.Label(
             tile_box,
@@ -5432,15 +5584,18 @@ class PaintAnalysisApp(tk.Tk):
         self.origami_primary_help.grid(row=1, column=0, sticky="ew", pady=(3, 0))
         analysis_files = ttk.Frame(sticky_actions)
         analysis_files.grid(row=2, column=0, sticky="ew", pady=(6, 0))
-        analysis_files.columnconfigure((0, 1), weight=1, uniform="analysis_files")
+        analysis_files.columnconfigure((0, 1, 2), weight=1, uniform="analysis_files")
         ttk.Button(analysis_files, text="Save Analysis…", command=self.save_origami_analysis).grid(row=0, column=0, sticky="ew")
         ttk.Button(analysis_files, text="Load Analysis…", command=self.load_origami_analysis).grid(row=0, column=1, sticky="ew", padx=(5, 0))
+        image_queue_button = ttk.Button(analysis_files, text="Image Queue…", command=self._open_image_analysis_queue)
+        image_queue_button.grid(row=0, column=2, sticky="ew", padx=(5, 0))
+        WidgetTooltip(image_queue_button, "Queue multiple localization images with separate drift files and shared classification settings, or resume a saved queue.")
         ttk.Button(analysis_files, text="Load reconstruction from analysis",
-                   command=self.load_reconstruction_from_analysis).grid(row=1, column=0, columnspan=2, sticky="ew", pady=(5, 0))
+                   command=self.load_reconstruction_from_analysis).grid(row=1, column=0, columnspan=3, sticky="ew", pady=(5, 0))
         ttk.Button(analysis_files, text="Open reconstruction session…",
-                   command=self.open_reconstruction_session).grid(row=2, column=0, columnspan=2, sticky="ew", pady=(5, 0))
+                   command=self.open_reconstruction_session).grid(row=2, column=0, columnspan=3, sticky="ew", pady=(5, 0))
         ttk.Button(analysis_files, text="Classify Unclassified Only",
-                   command=self.reclassify_saved_measurements).grid(row=3, column=0, columnspan=2, sticky="ew", pady=(5, 0))
+                   command=self.reclassify_saved_measurements).grid(row=3, column=0, columnspan=3, sticky="ew", pady=(5, 0))
 
 
         self.origami_plot_area = ttk.Frame(self.origami_workspace, padding=(4, 4, 6, 4))
@@ -5547,10 +5702,10 @@ class PaintAnalysisApp(tk.Tk):
                 "Show digital pixels in white and fiducials in the selected fiducial color. Enables the bright and alignment overlays; density and diagnostic ON/OFF colors stay unchanged.",
             ),
             (
-                "Show coarse detection outlines",
+                "Show density threshold",
                 self.origami_show_coarse_detection,
                 self._toggle_origami_coarse_detection,
-                "Show the blue Step 1 density-threshold outlines on later identification views. Hidden by default; the Coarse Density Map always shows them.",
+                "Show cyan density-threshold contours on the Step 1 overview and later identification views. Hidden by default; candidate footprints remain visible in Step 1.",
             ),
             (
                 "Show corner support diagnostics",
@@ -5955,6 +6110,9 @@ class PaintAnalysisApp(tk.Tk):
 
     def _toggle_origami_coarse_detection(self) -> None:
         enabled = bool(self.origami_show_coarse_detection.get())
+        preview = self.__dict__.get("origami_coarse_preview")
+        if self.origami_last_rendered_plot_option == "Coarse identification density" and preview is not None:
+            preview.show_threshold(enabled)
         for artist in self.origami_coarse_detection_artists:
             artist.set_visible(enabled)
         self.origami_canvas.draw_idle()
@@ -6368,6 +6526,8 @@ class PaintAnalysisApp(tk.Tk):
         return "break"
 
     def _origami_navigation_mode(self) -> str:
+        if self.origami_last_rendered_plot_option == "Origami type counts":
+            return "type_counts"
         if self.origami_last_rendered_plot_option in {
             "Individual origami gallery",
             "Individual site assignments",
@@ -6390,6 +6550,19 @@ class PaintAnalysisApp(tk.Tk):
         # prior loading/running transition.
         PaintAnalysisApp._sync_origami_classification_selector_state(self)
         mode = self._origami_navigation_mode()
+        if mode == "type_counts":
+            page = int(self.origami_type_count_page.get())
+            self.origami_navigation_kind.set("Page")
+            self.origami_navigation_entry.configure(textvariable=self.origami_type_count_page)
+            self.origami_navigation_status.configure(textvariable=self.origami_type_count_page_label)
+            self.origami_candidate_overview_button.configure(text="First page")
+            self.origami_candidate_overview_button.state(["!disabled"] if page > 1 else ["disabled"])
+            self.origami_prev_candidate_button.state(["!disabled"] if page > 1 else ["disabled"])
+            self.origami_next_candidate_button.state(
+                ["!disabled"] if page < self.origami_type_count_page_count else ["disabled"]
+            )
+            self.origami_candidate_go_button.state(["!disabled"])
+            return
         if mode == "gallery":
             enabled = self.origami_result is not None
             page = int(self.origami_gallery_page.get())
@@ -6459,7 +6632,14 @@ class PaintAnalysisApp(tk.Tk):
 
     def _change_origami_navigation(self, delta: int) -> None:
         mode = self._origami_navigation_mode()
-        if mode == "gallery":
+        if mode == "type_counts":
+            try:
+                page = int(self.origami_type_count_page.get())
+            except (tk.TclError, ValueError):
+                page = 1
+            self.origami_type_count_page.set(max(1, min(self.origami_type_count_page_count, page + delta)))
+            self._plot_origami_type_counts()
+        elif mode == "gallery":
             self._change_origami_gallery_page(delta)
         elif mode == "roi":
             self._change_origami_roi_window(delta)
@@ -6467,7 +6647,10 @@ class PaintAnalysisApp(tk.Tk):
             self._change_origami_detail(delta)
 
     def _show_origami_navigation_overview(self) -> None:
-        if self._origami_navigation_mode() == "detail":
+        if self._origami_navigation_mode() == "type_counts":
+            self.origami_type_count_page.set(1)
+            self._plot_origami_type_counts()
+        elif self._origami_navigation_mode() == "detail":
             self._show_origami_gallery()
         elif self._origami_navigation_mode() == "roi":
             self.origami_roi_history_position = -1
@@ -6656,13 +6839,13 @@ class PaintAnalysisApp(tk.Tk):
     def _show_last_error_details(self) -> None:
         if not self.last_error_details:
             return
-        messagebox.showerror("Last analysis error", f"{self.last_error_message}\n\n{self.last_error_details}")
+        show_analysis_error(self, self.last_error_message, self.last_error_details, title="Last analysis error")
 
     def report_callback_exception(self, exc_type: Any, exc: BaseException, tb: Any) -> None:
         details = "".join(traceback.format_exception(exc_type, exc, tb))
         self.status.set("Error")
         self._show_error_indicator(str(exc), details)
-        messagebox.showerror("Analysis error", f"{exc}\n\n{details}")
+        show_analysis_error(self, str(exc), details)
 
     def _number_row(self, parent: ttk.Frame, row: int, label: str, variable: tk.Variable) -> None:
         ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", pady=3)
@@ -7566,6 +7749,10 @@ class PaintAnalysisApp(tk.Tk):
         return "loaded", read_locs(source_path, self._load_progress_callback)
 
     def _on_close(self, *, analysis_saved: bool = False) -> None:
+        image_queue = self.__dict__.get("image_analysis_queue_window")
+        if image_queue is not None and image_queue.winfo_exists() and image_queue.running:
+            messagebox.showinfo("Image queue running", "Pause the image queue before closing the app.", parent=self)
+            return
         composite = self.__dict__.get("origami_composite_window")
         if composite is not None and composite.prevent_close_during_session_io():
             return
@@ -7691,24 +7878,126 @@ class PaintAnalysisApp(tk.Tk):
             messagebox.showerror("Choose another filename", "The drift CSV cannot overwrite the localization source file.")
             return
         trace = self.drift.copy()
+        metadata = deepcopy(self.__dict__.get("drift_metadata") or trace.attrs.get("drift_metadata") or {
+            "source_file": str(self.loaded.path),
+            "correction_label": self.correction_label,
+            "settings": None,
+            "provenance_note": "Applied settings were not retained by this older session.",
+        })
         frame_count = int(self.loaded.info[0]["Frames"])
         pixel_size_nm = float(self.loaded.info[0]["Pixelsize"])
         def worker():
-            count = export_drift_csv(trace, destination, frame_count, pixel_size_nm)
+            count = export_drift_csv(trace, destination, frame_count, pixel_size_nm, metadata=metadata)
             return "drift_csv_export", f"Saved drift for {count:,} frames in nanometers to {destination}"
         self.status.set("Saving drift CSV…")
         self._run_worker(worker)
 
-    def apply_correction(self) -> None:
+    def _build_drift_plot_window(self) -> None:
+        window = tk.Toplevel(self)
+        self.drift_plot_window = window
+        window.title("Drift Plot")
+        window.geometry(f"{min(850, self.winfo_screenwidth() - 80)}x{min(560, self.winfo_screenheight() - 120)}")
+        window.columnconfigure(0, weight=1)
+        window.rowconfigure(1, weight=1)
+        window.protocol("WM_DELETE_WINDOW", self._close_drift_plot)
+        self.drift_plot_summary = tk.StringVar(value="")
+        summary = ttk.Label(window, textvariable=self.drift_plot_summary, wraplength=800)
+        summary.grid(row=0, column=0, sticky="ew", padx=12, pady=8)
+        summary.bind("<Configure>", lambda event: summary.configure(wraplength=max(100, event.width)))
+        self.drift_figure = Figure(figsize=(7, 5), dpi=100, layout="constrained")
+        self.drift_axis = self.drift_figure.add_subplot(111)
+        self.drift_canvas = FigureCanvasTkAgg(self.drift_figure, master=window)
+        self.drift_canvas.get_tk_widget().grid(row=1, column=0, sticky="nsew")
+        toolbar_frame = ttk.Frame(window)
+        toolbar_frame.grid(row=2, column=0, sticky="ew")
+        self.drift_toolbar = NavigationToolbar2Tk(self.drift_canvas, toolbar_frame)
+
+    def _close_drift_plot(self) -> None:
+        self.drift_plot_window.destroy()
+        for name in ("drift_plot_window", "drift_figure", "drift_axis", "drift_canvas",
+                     "drift_toolbar", "drift_plot_summary"):
+            self.__dict__.pop(name, None)
+
+    def _show_drift_plot(self) -> None:
+        if self.loaded is None or self.drift is None or self.drift.empty:
+            messagebox.showinfo("No drift trace", "Apply RCC, AIM, or a drift CSV before showing the drift plot.", parent=self)
+            return
+        if self.__dict__.get("drift_plot_window") is None:
+            self._build_drift_plot_window()
+        self._plot_drift()
+        self.drift_plot_window.deiconify()
+        self.drift_plot_window.lift()
+
+    def _plot_drift(self) -> None:
+        # Only refresh a plot window that the user has opened.
+        if "drift_axis" not in self.__dict__:
+            return
+        axis = self.drift_axis
+        axis.clear()
+        axis.set_title("Applied drift")
+        axis.set_xlabel("Frame")
+        axis.set_ylabel("Drift (nm)")
+        axis.grid(True, alpha=0.25)
+        if self.loaded is None or self.drift is None or self.drift.empty:
+            self.drift_plot_summary.set("No drift trace available.")
+            axis.text(0.5, 0.5, "Apply RCC, AIM, or a drift CSV to view the x/y drift trace.",
+                      transform=axis.transAxes, ha="center", va="center", wrap=True)
+        else:
+            trace = self.drift
+            pixel_size_nm = float(self.loaded.info[0]["Pixelsize"])
+            frames = trace["frame"].to_numpy() if "frame" in trace else trace.index.to_numpy()
+            order = np.argsort(frames, kind="stable")
+            for coordinate, color, style in (("x", "#2563eb", "-"), ("y", "#ea580c", "--")):
+                values_nm = trace[coordinate].to_numpy(dtype=float) * pixel_size_nm
+                axis.plot(frames[order], values_nm[order], color=color, linestyle=style,
+                          linewidth=1.25, label=f"{coordinate} drift")
+            axis.legend(loc="best")
+            axis.margins(x=0.01)
+            self.drift_plot_summary.set(
+                f"{self.loaded.path.name} — {self.correction_label}\n"
+                "Displacement subtracted from the original coordinates; frame numbers and drift offsets are preserved."
+            )
+        self.drift_toolbar.update()
+        self.drift_canvas.draw_idle()
+
+    def apply_correction(self, *, use_filtered: bool = False) -> None:
         if self.loaded is None:
             messagebox.showinfo("No file", "Load a localization CSV or Picasso HDF5 file first.")
             return
+        selected_index = None
+        selection_context = None
+        if use_filtered:
+            if self.drift_method.get() not in {"rcc", "aim"}:
+                messagebox.showinfo("Choose a drift method", "Choose RCC or AIM to estimate drift from filtered localizations.")
+                return
+            if self.filtered_map_locs is None:
+                messagebox.showinfo("Apply histogram filters first",
+                                    "Choose Raw map or Corrected map as the filtered map source, then click Apply Histogram Filters.")
+                return
+            if self.filtered_map_render_context.get("map_source") not in {"Raw map", "Corrected map"}:
+                messagebox.showinfo("Use individual localizations",
+                                    "Choose Raw map or Corrected map as the filtered map source and apply the filters again. "
+                                    "Linked events cannot be used to estimate frame-by-frame drift.")
+                return
+            if self.filtered_map_locs.empty:
+                messagebox.showinfo("No filtered localizations", "Widen the histogram filters and apply them again.")
+                return
+            selected_index = self.filtered_map_locs.index.copy()
+            selection_context = dict(self.filtered_map_render_context)
+        # Snapshot the request before clearing the ROI or starting a worker.
+        # Later filter/control edits must not change this run or its cache key.
+        loaded = self.loaded
+        settings = self._current_drift_cache_settings()
+        drift_file_path = self.drift_file_path
         self.roi_nm = None
         self._remove_roi_patch()
         self._remove_raw_roi_highlight()
         self._update_roi_label()
         self.status.set("Applying drift correction...")
-        self._run_worker(self._correction_worker)
+        self._run_worker(lambda: self._correction_worker(
+            loaded=loaded, cache_settings=settings, drift_file_path=drift_file_path,
+            selected_index=selected_index, selection_context=selection_context,
+        ))
 
     def show_current_map(self, manual_pixel_override: bool = True) -> None:
         if self.corrected_locs is None:
@@ -8205,6 +8494,7 @@ class PaintAnalysisApp(tk.Tk):
     def _on_origami_template_mirror_changed(self) -> None:
         self.origami_staged_candidates = None
         self.origami_staged_candidate_signature = None
+        self.origami_staged_candidate_poses = []
         self._on_origami_identification_setting_changed()
         state = "ON" if self.origami_mirror_template_y.get() else "OFF"
         self.origami_staged_status.set(f"Vertical fiducial mirror {state}. Rerun Steps 1–4.")
@@ -8299,9 +8589,13 @@ class PaintAnalysisApp(tk.Tk):
         if (
             self.origami_staged_candidates is not None
             and self.origami_staged_candidate_signature == signature
+            and (candidate_template_points is None
+                 or len(self.__dict__.get("origami_staged_candidate_poses", ()))
+                 == len(self.origami_staged_candidates[0]))
         ):
             candidate_count = len(self.origami_staged_candidates[0])
             self.origami_active_step = 1
+            self.origami_roi_history_position = -1
             self.origami_identification_progress.set(100.0)
             self.origami_identification_progress_text.set(
                 f"Step 1 reused: {candidate_count:,} cached candidates."
@@ -8330,6 +8624,7 @@ class PaintAnalysisApp(tk.Tk):
         self.origami_run_alignment_button.state(["disabled"])
         self.origami_run_sites_button.state(["disabled"])
         self.origami_run_acceptance_button.state(["disabled"])
+        candidate_poses = []
         self._run_worker(
             lambda: (
                 "origami_stage_candidates",
@@ -8344,7 +8639,9 @@ class PaintAnalysisApp(tk.Tk):
                         density_threshold=density_threshold,
                         minimum_points=minimum_points,
                         progress_callback=self._origami_identification_worker_progress,
+                        candidate_pose_output=candidate_poses,
                     ),
+                    "candidate_poses": candidate_poses,
                     "signature": signature,
                     "source_path": source_path,
                 },
@@ -10223,7 +10520,10 @@ class PaintAnalysisApp(tk.Tk):
         # with whatever dataset/settings happen to be open in the current app.
         snapshot = run["analysis"]
         snapshot["settings"]["origami_plot_option"] = "Identified origami template matches"
-        self._install_origami_analysis(snapshot)
+        if run.get("queue_job_id"):
+            self._install_origami_analysis(snapshot, render=False)
+        else:
+            self._install_origami_analysis(snapshot)
         self.origami_checkpoint_location.set(str(directory))
         run["context"]["identification_params"]["identification_generation"] = self.origami_identification_generation
         self.origami_identification_running = True
@@ -10243,6 +10543,187 @@ class PaintAnalysisApp(tk.Tk):
             self._start_tiled_checkpoint(directory, run, completed_only=True, window_limit=window_limit)
         else:
             self._start_tiled_checkpoint(directory, run)
+
+    def _open_image_analysis_queue(self):
+        from image_queue_ui import ImageQueueWindow
+        existing = self.__dict__.get("image_analysis_queue_window")
+        if existing is not None and existing.winfo_exists():
+            existing.lift()
+            return
+        if (self.__dict__.get("active_worker_count", 0) or self.__dict__.get("analysis_io_busy", False)
+                or self.__dict__.get("origami_identification_running", False)):
+            messagebox.showinfo("Analysis busy", "Wait for the current operation before opening the image queue.")
+            return
+        self.image_analysis_queue_window = ImageQueueWindow(self)
+
+    def _image_queue_configuration(self, field_size_um):
+        baseline = self.__dict__.get("origami_identification_baseline")
+        if baseline is not None and self._origami_identification_snapshot() != baseline:
+            raise ValueError("Classification settings changed after validation. Run and inspect Step 4 again before creating the queue.")
+        context = self._validated_origami_tile_context(include_partial_edges=True)
+        if context is None:
+            return None
+        _source, pixelsize, _tiles, params, source_params = context
+        params = independent_origami_pipeline_params(params)
+        for key in SEQUENCE_PARAMS:
+            params.pop(key, None)
+        for key in ("_tiled_paused", "_tiled_full_field_display", "source_path"):
+            params.pop(key, None)
+        # A recovery snapshot needs a valid result record, but must never carry
+        # another image's detections or candidate caches into a queued image.
+        picks = self.origami_pick_result
+        if picks is None:
+            picks = next(iter(self.origami_multi_template_results.values()))["picks"]
+        empty_fields = {}
+        for field in fields(picks):
+            value = getattr(picks, field.name)
+            if field.name not in STATIC_PICK_FIELDS:
+                if isinstance(value, np.ndarray) and value.ndim:
+                    empty_fields[field.name] = value[:0].copy()
+                elif isinstance(value, list):
+                    empty_fields[field.name] = []
+        for name in ("density_image", "density_contrast", "density_component_labels"):
+            empty_fields[name] = np.empty((0, 0), dtype=getattr(picks, name).dtype)
+        empty_fields["density_extent_nm"] = (0., 0., 0., 0.)
+        snapshot = self._capture_origami_analysis()
+        template_keys = ("origami_custom_template_path", "origami_custom_template_image", "origami_custom_templates",
+                         "origami_shared_alignment_template", "origami_digital_pixel_model", "origami_type_count_order")
+        configuration = dict(
+            identification_params=params, source_params=source_params,
+            overlay_params=self._origami_tiled_overlay_params(params, source_params),
+            settings=snapshot["settings"], filter_enabled=snapshot["filter_enabled"],
+            template_state={key: snapshot["state"][key] for key in template_keys if key in snapshot["state"]},
+            empty_picks=replace(picks, **empty_fields), tile_roi_nm=tuple(self.origami_loaded_roi_nm),
+            field_size_nm=tuple(float(value) * 1000 for value in field_size_um), pixel_size_nm=pixelsize,
+        )
+        if not all(np.isfinite(value) and value > 0 for value in configuration["field_size_nm"]):
+            raise ValueError("Image field width and height must be positive finite numbers.")
+        return deepcopy(configuration)
+
+    @staticmethod
+    def _prepare_queued_image(job, configuration, report):
+        path = Path(job["image"])
+        report(f"Loading {path.name}…")
+        loaded = read_locs(path, lambda percent, message: report(f"Load {percent:.0f}% · {message}"))
+        # Preserve explicit per-image calibration. When metadata is absent,
+        # use the calibration of the validated image, including CSV nm columns.
+        raw_metadata = read_yaml_metadata(path)
+        if not raw_metadata.get("Pixelsize"):
+            old_pixel = float(loaded.info[0]["Pixelsize"])
+            pixel = float(configuration["pixel_size_nm"])
+            if not np.isfinite(pixel) or pixel <= 0:
+                raise ValueError("Shared pixel calibration must be positive and finite.")
+            if path.suffix.lower() == ".csv" and old_pixel != pixel:
+                mapped_targets = set()
+                for column in pd.read_csv(path, nrows=0).columns:
+                    mapped = CSV_COLUMN_ALIASES.get(normalized_csv_column(str(column)))
+                    if mapped is not None and mapped[0] not in mapped_targets:
+                        mapped_targets.add(mapped[0])
+                        if mapped[1] and mapped[0] in loaded.locs:
+                            loaded.locs[mapped[0]] *= old_pixel / pixel
+            loaded.info[0]["Pixelsize"] = pixel
+            loaded.metadata["Pixelsize"] = pixel
+        pixel = float(loaded.info[0]["Pixelsize"])
+        if not np.isfinite(pixel) or pixel <= 0:
+            raise ValueError("Image pixel calibration must be positive and finite.")
+        width, height = configuration["field_size_nm"]
+        loaded.info[0].update(Width=width / pixel, Height=height / pixel)
+        report(f"Applying drift from {Path(job['drift']).name}…")
+        corrected, drift = apply_drift_file(loaded.locs, loaded.info, Path(job["drift"]))
+        drift_metadata = build_drift_metadata(loaded,
+            {"method": "file", "drift_file": file_cache_fingerprint(Path(job["drift"]))},
+            f"Drift file: {Path(job['drift']).name}", drift)
+        source_params = dict(configuration["source_params"], source_path=path, source_roi_nm=None,
+                             render_viewport_nm=(0., width, 0., height), use_roi=False)
+        linked = None
+        source = corrected
+        if "linked" in source_params["source"].lower():
+            report("Linking drift-corrected localizations with the shared settings…")
+            linked = linked_events_dataframe(corrected, float(source_params["exposure_ms"]), pixel,
+                float(source_params["link_radius_nm"]), int(source_params["max_gap_frames"]),
+                progress_callback=lambda done, total: report(f"Linking: {done:,}/{total:,}"))
+            source = linked
+        tile_lattice = fully_fitting_roi_tiles(width, height, configuration["tile_roi_nm"], include_partial_edges=True)
+        params = dict(configuration["identification_params"], source_path=path, _include_partial_edge_tiles=True,
+                      _queue_allow_empty=True)
+        overlay = dict(configuration["overlay_params"], source_path=path)
+        state = dict(configuration["template_state"], loaded=loaded, corrected_locs=corrected,
+            linked_locs=linked, drift=drift, drift_metadata=drift_metadata,
+            correction_label=f"Drift file: {Path(job['drift']).name}",
+            linked_source_count=len(corrected) if linked is not None else 0, linked_roi_nm=None,
+            linked_source_name="Corrected map", linked_scope_name="Whole image", linked_params=None,
+            roi_nm=None, hist_filter_bounds={mode: bounds for mode, bounds in source_params["active_filters"]},
+            origami_source_points_nm=np.empty((0, 2)), origami_source_locs=source.iloc[:0],
+            origami_loaded_source_label=str(source_params["source"]), origami_loaded_source_path=path,
+            origami_loaded_roi_nm=None, origami_loaded_source_params=source_params,
+            origami_identification_params=params, origami_pick_result=configuration["empty_picks"],
+            origami_result=None, origami_result_source="", origami_result_source_count=0,
+            origami_result_render_settings=None, origami_result_occupancy_threshold=1,
+            origami_multi_template_results={}, origami_multi_template_counts={},
+            origami_multi_template_overlay_results={}, origami_multi_template_unclassified_count=0,
+            origami_multi_template_unclassified_centers_nm=np.empty((0, 2)), origami_multi_template_unclassified_details=[],
+            origami_staged_candidates=None, origami_staged_candidate_signature=None, origami_staged_candidate_poses=[],
+            origami_coarse_selected_index=0, origami_source_candidate_fingerprint="",
+            origami_selected_index=None, origami_selected_match_index=None, origami_gallery_view_limits=None,
+            origami_composite_configuration=None)
+        settings = dict(configuration["settings"], pixel_size_nm=pixel,
+                        origami_plot_option="Identified origami template matches", origami_template_result_view="All templates")
+        return dict(checkpoint_version=1, run_id=uuid.uuid4().hex,
+            analysis=dict(state=state, settings=settings, diagnostics={}, filter_enabled=configuration["filter_enabled"]),
+            context=dict(source_locs=source, pixelsize=pixel, tile_lattice=tile_lattice,
+                         tile_indices=np.arange(len(tile_lattice)), identification_params=params,
+                         source_params=source_params, overlay_params=overlay))
+
+    @staticmethod
+    def _process_queued_image(directory, run, stop, report):
+        # Bind only the pure computation methods; the worker never reads Tk
+        # variables or changes the interactive session's loaded image.
+        worker = SimpleNamespace(_worker_status=report,
+            _origami_identification_worker_progress=lambda percent, message: report(f"Tiles {percent:.0f}% · {message}"))
+        import types
+        for name in ("_identify_origami_worker", "_apply_origami_acceptance_filters", "_identify_origami_with_params",
+                     "_measure_direct_digital_groups", "_remeasure_origami_sites", "_tiled_origami_worker"):
+            descriptor = PaintAnalysisApp.__dict__[name]
+            setattr(worker, name, descriptor.__func__ if isinstance(descriptor, staticmethod)
+                    else types.MethodType(descriptor, worker))
+        records = {cls.__name__: cls for cls in (LoadedData, OrigamiPickResult, OrigamiAnalysisResult)}
+        checkpoint = TileCheckpoint(directory, run["run_id"], records, report,
+                                    array_cache_dir=Path(directory) / ".resume-cache")
+        multi = bool(run["context"]["identification_params"].get("custom_templates", ()))
+        with StreamingTileResults(Path(directory) / ".combined-cache", multi) as combined:
+            kind, payload = worker._tiled_origami_worker(**run["context"], checkpoint=checkpoint,
+                                                       disk_results=combined, pause_event=stop)
+            params = payload.get("params", payload.get("identification_params", {}))
+            if kind == "origami_multi_picks":
+                counts = {item["name"]: int(count) for item, count in zip(payload["templates"], payload["counts"])}
+                counts["Unclassified"] = int(payload["unclassified_count"])
+            else:
+                counts = {"Accepted": int(payload["accepted_count"]),
+                          "Rejected": int(payload["candidate_count"] - payload["accepted_count"])}
+            summary = dict(counts=counts, tiles=int(payload["tile_count"]), paused=bool(params.get("_tiled_paused")))
+            del payload
+        return summary
+
+    def _origami_tiled_overlay_params(self, validated_params, source_params):
+        return {
+            "rows": int(validated_params["rows"]),
+            "columns": int(validated_params["columns"]),
+            "spacing_x_nm": float(validated_params["spacing_x_nm"]),
+            "spacing_y_nm": float(validated_params["spacing_y_nm"]),
+            "g5m_sigma_min_nm": float(self.origami_g5m_sigma_min_nm.get()),
+            "g5m_sigma_max_nm": float(self.origami_g5m_sigma_max_nm.get()),
+            "g5m_min_locs": int(self.origami_g5m_min_locs.get()),
+            "g5m_bic_patience": int(self.origami_g5m_bic_patience.get()),
+            "site_radius_nm": float(self.origami_site_radius_nm.get()),
+            "direct_site_radius_nm": float(validated_params.get("site_mask_radius_nm", DEFAULT_ORIGAMI_SITE_MASK_RADIUS_NM)),
+            "direct_min_site_localizations": int(validated_params.get("min_site_localizations", DEFAULT_ORIGAMI_MIN_SITE_LOCALIZATIONS)),
+            "direct_min_site_evidence": float(validated_params.get("min_site_evidence", DEFAULT_ORIGAMI_MIN_SITE_PROMINENCE)),
+            "allow_mirror": bool(self.origami_allow_mirror.get()),
+            "overlay_pixel_nm": float(self.origami_overlay_pixel_nm.get()),
+            "overlay_padding_nm": float(self.origami_overlay_padding_nm.get()),
+            "overlay_blur_nm": float(self.origami_overlay_blur_nm.get()),
+            "source_path": source_params["source_path"],
+        }
 
     def analyze_tiled_origamis(self, *, use_tile_limit: bool = False) -> None:
         context = self._validated_origami_tile_context() if use_tile_limit else self._validated_origami_tile_context(include_partial_edges=True)
@@ -10287,25 +10768,7 @@ class PaintAnalysisApp(tk.Tk):
                     tile_indices[-1] = int(validation_index)
             else:
                 tile_indices = np.arange(len(tile_lattice), dtype=int)
-            overlay_params = {
-                "rows": int(validated_params["rows"]),
-                "columns": int(validated_params["columns"]),
-                "spacing_x_nm": float(validated_params["spacing_x_nm"]),
-                "spacing_y_nm": float(validated_params["spacing_y_nm"]),
-                "g5m_sigma_min_nm": float(self.origami_g5m_sigma_min_nm.get()),
-                "g5m_sigma_max_nm": float(self.origami_g5m_sigma_max_nm.get()),
-                "g5m_min_locs": int(self.origami_g5m_min_locs.get()),
-                "g5m_bic_patience": int(self.origami_g5m_bic_patience.get()),
-                "site_radius_nm": float(self.origami_site_radius_nm.get()),
-                "direct_site_radius_nm": float(validated_params.get("site_mask_radius_nm", DEFAULT_ORIGAMI_SITE_MASK_RADIUS_NM)),
-                "direct_min_site_localizations": int(validated_params.get("min_site_localizations", DEFAULT_ORIGAMI_MIN_SITE_LOCALIZATIONS)),
-                "direct_min_site_evidence": float(validated_params.get("min_site_evidence", DEFAULT_ORIGAMI_MIN_SITE_PROMINENCE)),
-                "allow_mirror": bool(self.origami_allow_mirror.get()),
-                "overlay_pixel_nm": float(self.origami_overlay_pixel_nm.get()),
-                "overlay_padding_nm": float(self.origami_overlay_padding_nm.get()),
-                "overlay_blur_nm": float(self.origami_overlay_blur_nm.get()),
-                "source_path": source_params["source_path"],
-            }
+            overlay_params = self._origami_tiled_overlay_params(validated_params, source_params)
         except (tk.TclError, ValueError) as exc:
             messagebox.showerror("Invalid tiled-analysis settings", str(exc))
             return
@@ -10790,6 +11253,9 @@ class PaintAnalysisApp(tk.Tk):
             }
 
         if not accepted_regions:
+            if identification_params.get("_queue_allow_empty"):
+                return "origami_queue_empty", dict(accepted_count=0, candidate_count=candidate_count,
+                    tile_count=selected_tile_count, identification_params=identification_params)
             raise ValueError(
                 f"No origamis were accepted across {selected_tile_count} selected tiles. "
                 "Revisit the validation ROI and identification thresholds."
@@ -11106,23 +11572,36 @@ class PaintAnalysisApp(tk.Tk):
             "identification_generation": params.get("identification_generation"),
         }
 
-    def _correction_worker(self) -> tuple[str, Any]:
-        assert self.loaded is not None
-        cache_settings = self._current_drift_cache_settings()
-        corrected_locs, drift, label = apply_drift_correction(
-            self.loaded.locs,
-            self.loaded.info,
-            self.drift_method.get(),
-            int(self.drift_segmentation.get()),
-            float(self.aim_intersect_nm.get()),
-            float(self.aim_roi_nm.get()),
-            self._worker_status,
-            float(self.rcc_lattice_pitch_nm.get()),
-            self.drift_file_path,
-        )
+    def _correction_worker(
+        self, *, loaded: LoadedData, cache_settings: dict[str, Any],
+        drift_file_path: Path | None, selected_index: pd.Index | None = None,
+        selection_context: dict[str, Any] | None = None,
+    ) -> tuple[str, Any]:
+        cache_settings = dict(cache_settings)
+        if selected_index is not None:
+            corrected_locs, drift, label = apply_filtered_drift_correction(
+                loaded.locs, loaded.info, selected_index, cache_settings, self._worker_status,
+            )
+            # Row positions identify the exact applied subset, including ROI,
+            # frame range and coordinate-dependent gates from the earlier map.
+            positions = loaded.locs.index.get_indexer(selected_index).astype("<i8")
+            cache_settings["estimation_selection"] = {
+                "count": len(positions),
+                "positions_sha256": hashlib.sha256(positions.tobytes()).hexdigest(),
+                "context": selection_context or {},
+            }
+        else:
+            corrected_locs, drift, label = apply_drift_correction(
+                loaded.locs, loaded.info, cache_settings["method"], cache_settings["segmentation"],
+                cache_settings["aim_intersect_nm"], cache_settings["aim_roi_nm"], self._worker_status,
+                cache_settings["rcc_lattice_pitch_nm"], drift_file_path,
+            )
+        drift_metadata = build_drift_metadata(loaded, cache_settings, label, drift) if drift is not None else None
+        if drift is not None:
+            drift.attrs["drift_metadata"] = deepcopy(drift_metadata)
         self._worker_status("Drift correction complete; saving session cache in bounded chunks...")
         cache_path = save_development_session_cache(
-            self.loaded,
+            loaded,
             corrected_locs,
             drift,
             label,
@@ -11131,8 +11610,9 @@ class PaintAnalysisApp(tk.Tk):
         return "correction", {
             "locs": corrected_locs,
             "drift": drift,
+            "drift_metadata": drift_metadata,
             "label": label,
-            "source_path": self.loaded.path,
+            "source_path": loaded.path,
             "cache_path": cache_path,
         }
 
@@ -11795,7 +12275,7 @@ class PaintAnalysisApp(tk.Tk):
                         self.origami_run_candidates_button.state(["!disabled"])
                     self.status.set("Error")
                     self._show_error_indicator(str(exc), str(details))
-                    messagebox.showerror("Analysis error", f"{exc}\n\n{details}")
+                    show_analysis_error(self, str(exc), str(details))
                 elif kind == "result":
                     try:
                         result_kind, result_payload = payload
@@ -11862,7 +12342,9 @@ class PaintAnalysisApp(tk.Tk):
                             self._on_origami_identification_setting_changed()
                             self._refresh_origami_action_states()
                             self.drift = result_payload["drift"]
+                            self.drift_metadata = deepcopy(result_payload.get("drift_metadata"))
                             self.correction_label = result_payload["label"]
+                            self._plot_drift()
                             if result_payload.get("cache_path") is not None:
                                 self.development_session_cache_path = Path(result_payload["cache_path"])
                             cache_note = "Restored from development cache. " if result_payload.get("restored_from_cache") else ""
@@ -12013,6 +12495,7 @@ class PaintAnalysisApp(tk.Tk):
                                 self.origami_pick_result = None
                                 self.origami_staged_candidates = None
                                 self.origami_staged_candidate_signature = None
+                                self.origami_staged_candidate_poses = []
                                 self.origami_staged_status.set(
                                     "Run Step 1, then continue through alignment, digital pixels, classification, and optional tiling."
                                 )
@@ -12058,6 +12541,9 @@ class PaintAnalysisApp(tk.Tk):
                                 and result_payload.get("source_path") == self.loaded.path
                             ):
                                 self.origami_staged_candidates = result_payload["candidates"]
+                                self.origami_staged_candidate_poses = result_payload.get("candidate_poses", [])
+                                self.origami_coarse_selected_index = 0
+                                self.origami_roi_history_position = -1
                                 self.origami_staged_candidate_signature = tuple(
                                     result_payload["signature"]
                                 )
@@ -12364,7 +12850,7 @@ class PaintAnalysisApp(tk.Tk):
                         details = traceback.format_exc()
                         self.status.set("Error")
                         self._show_error_indicator(str(exc), details)
-                        messagebox.showerror("Analysis error", f"{exc}\n\n{details}")
+                        show_analysis_error(self, str(exc), details)
         except queue.Empty:
             pass
         self.after(100, self._poll_worker)
@@ -12390,6 +12876,7 @@ class PaintAnalysisApp(tk.Tk):
         self.linked_source_name = self.linking_source.get()
         self.linked_scope_name = self.linking_scope.get()
         self.drift = None
+        self.drift_metadata = None
         self.drift_file_path = None
         self.drift_file_label.set("No drift file selected")
         self.roi_nm = None
@@ -12456,6 +12943,7 @@ class PaintAnalysisApp(tk.Tk):
             self.status.set(f"Restored cached localization tables for {loaded.path.name}.")
 
     def _clear_outputs_for_new_file(self) -> None:
+        self._plot_drift()
         if self.raw_selector is not None:
             self.raw_selector.disconnect_events()
             self.raw_selector = None
@@ -14718,7 +15206,7 @@ class PaintAnalysisApp(tk.Tk):
         self._plot_origami_coarse_density()
 
     def _plot_origami_coarse_density(self) -> None:
-        """Show the cached picker density and its connected active-bin components."""
+        """Inspect cached Step 1 candidates without rerunning identification."""
         history_position = int(self.origami_roi_history_position)
         history_payload = (
             self.origami_roi_history[history_position]
@@ -14726,34 +15214,32 @@ class PaintAnalysisApp(tk.Tk):
             else None
         )
         picks = history_payload["picks"] if history_payload is not None else self.origami_pick_result
-        if picks is None and self.origami_staged_candidates is not None:
-            staged_regions, density, contrast, extent, component_labels = (
-                self.origami_staged_candidates
-            )
-            picks = SimpleNamespace(
-                regions=staged_regions,
-                density_image=density,
-                density_contrast=contrast,
-                density_extent_nm=extent,
-                density_component_labels=component_labels,
-                density_threshold=float(self.origami_min_density_contrast.get()),
-            )
-        if picks is None:
-            messagebox.showinfo(
-                "No identification density",
-                "Run Step 1 once to build the coarse density map.",
-            )
-            return
-        self.origami_match_panel_combo.state(["disabled"])
         params = (
             dict(history_payload["identification_params"])
             if history_payload is not None
             else self.origami_identification_params or {}
         )
         bin_size_nm = float(params.get("pick_bin_size_nm", self.origami_pick_bin_nm.get()))
-        connect_distance_nm = float(params.get("connect_distance_nm", self.origami_connect_distance_nm.get()))
-        signal_gap_nm = max(connect_distance_nm, float(params.get("component_connect_distance_nm") or self.origami_signal_gap_nm.get()))
-        x_min, x_max, y_min, y_max = picks.density_extent_nm
+        poses = []
+        # A newly run Step 1 must take precedence over a previous alignment.
+        if history_payload is None and self.origami_staged_candidates is not None:
+            staged_regions, density, contrast, extent, component_labels = self.origami_staged_candidates
+            signature = self.__dict__.get("origami_staged_candidate_signature")
+            if signature is not None:
+                bin_size_nm = float(signature[0])
+            picks = SimpleNamespace(
+                regions=staged_regions,
+                density_image=density,
+                density_contrast=contrast,
+                density_extent_nm=extent,
+                density_component_labels=component_labels,
+                density_threshold=float(signature[3] if signature is not None
+                                        else self.origami_min_density_contrast.get()),
+            )
+            poses = self.__dict__.get("origami_staged_candidate_poses", [])
+        if picks is None:
+            messagebox.showinfo("No identification density", "Run Step 1 once to build the coarse density map.")
+            return
         density = np.asarray(picks.density_image, dtype=float)
         contrast = np.asarray(picks.density_contrast, dtype=float)
         component_labels = np.asarray(picks.density_component_labels, dtype=int)
@@ -14765,111 +15251,23 @@ class PaintAnalysisApp(tk.Tk):
                 "Choose Identified origami template matches to view all selected tiles together.",
             )
             return
-        x_centers = np.linspace(x_min, x_max, density.shape[0], endpoint=False) + (x_max - x_min) / (2.0 * density.shape[0])
-        y_centers = np.linspace(y_min, y_max, density.shape[1], endpoint=False) + (y_max - y_min) / (2.0 * density.shape[1])
-
+        self.origami_match_panel_combo.state(["disabled"])
+        self.origami_plot_option.set("Coarse identification density")
         self.origami_figure.clear()
         self.origami_figure.set_layout_engine("constrained", w_pad=6 / 72, h_pad=6 / 72)
-        density_axis, component_axis = self.origami_figure.subplots(1, 2)
-        density_image = density_axis.imshow(
-            density.T,
-            extent=picks.density_extent_nm,
-            origin="lower",
-            cmap="magma",
-            interpolation="nearest",
-            aspect="equal",
+        self.origami_coarse_preview = CoarseCandidatePreview(
+            self.origami_figure, picks.regions, density, contrast, picks.density_extent_nm,
+            component_labels, picks.density_threshold, bin_size_nm, poses=poses,
+            selected=self.__dict__.get("origami_coarse_selected_index", 0),
         )
-        self.origami_figure.colorbar(
-            density_image,
-            ax=density_axis,
-            shrink=0.82,
-            label="Gaussian-smoothed source points / coarse bin",
-        )
-        if contrast.size and np.nanmin(contrast) <= picks.density_threshold <= np.nanmax(contrast):
-            density_axis.contour(
-                x_centers,
-                y_centers,
-                contrast.T,
-                levels=[picks.density_threshold],
-                colors=["#22d3ee"],
-                linewidths=1.0,
-            )
-        density_axis.set_title(
-            f"Smoothed coarse density ({bin_size_nm:g} nm bins)\n"
-            f"cyan contour: contrast ≥ {picks.density_threshold:g}"
-        )
-
-        visible_components = np.ma.masked_less(component_labels.T, 0)
-        component_count = int(np.max(component_labels) + 1) if np.any(component_labels >= 0) else 0
-        component_cmap = matplotlib.colors.ListedColormap(["#00ffff"])
-        component_cmap.set_bad("#111827")
-        component_axis.imshow(
-            visible_components,
-            extent=picks.density_extent_nm,
-            origin="lower",
-            cmap=component_cmap,
-            vmin=0,
-            vmax=max(1, component_count - 1),
-            interpolation="nearest",
-            aspect="equal",
-        )
-        if component_count:
-            # Draw only exposed bin edges, including boundaries between labels.
-            # A single collection keeps large candidate maps cheap to render.
-            active = component_labels >= 0
-            padded_labels = np.pad(component_labels, 1, constant_values=-1)
-            dx = (x_max - x_min) / component_labels.shape[0]
-            dy = (y_max - y_min) / component_labels.shape[1]
-            segments, edge_labels = [], []
-            for neighbor, first, second in (
-                (padded_labels[:-2, 1:-1], (0, 0), (0, 1)),
-                (padded_labels[2:, 1:-1], (1, 0), (1, 1)),
-                (padded_labels[1:-1, :-2], (0, 0), (1, 0)),
-                (padded_labels[1:-1, 2:], (0, 1), (1, 1)),
-            ):
-                ix, iy = np.nonzero(active & (component_labels != neighbor))
-                base = np.column_stack((x_min + ix * dx, y_min + iy * dy))
-                segments.append(np.stack((base + np.array(first) * (dx, dy),
-                                          base + np.array(second) * (dx, dy)), axis=1))
-                edge_labels.append(component_labels[ix, iy])
-            palette = matplotlib.colormaps["turbo"](
-                np.random.default_rng(0).uniform(0.05, 0.95, component_count)
-            )
-            component_axis.add_collection(LineCollection(
-                np.concatenate(segments), colors=palette[np.concatenate(edge_labels)],
-                linewidths=0.8,
-            ))
-        if 0 < component_count <= 100:
-            for component in range(component_count):
-                bin_indices = np.argwhere(component_labels == component)
-                if not len(bin_indices):
-                    continue
-                center_x = float(np.mean(x_centers[bin_indices[:, 0]]))
-                center_y = float(np.mean(y_centers[bin_indices[:, 1]]))
-                component_axis.text(
-                    center_x,
-                    center_y,
-                    f"C{component + 1}",
-                    ha="center",
-                    va="center",
-                    fontsize=7,
-                    color="white",
-                    bbox={"facecolor": "black", "alpha": 0.55, "edgecolor": "none", "pad": 1},
-                )
-        component_axis.set_title(
-            f"Active bins grouped into {component_count:,} candidates\n"
-            + ("bounded shared-fiducial poses" if params.get("candidate_template_points_nm") is not None
-             or (history_payload is None and self.origami_shared_alignment_template is not None)
-             else f"bin centers within {signal_gap_nm:g} nm are connected")
-        )
-        for axis in (density_axis, component_axis):
-            axis.set_xlabel("x position (nm)")
-            axis.set_ylabel("y position (nm)")
-            axis.grid(False)
+        self.origami_coarse_selected_index = self.origami_coarse_preview.selected or 0
+        toggle = self.__dict__.get("origami_show_coarse_detection")
+        self.origami_coarse_preview.show_threshold(toggle is not None and bool(toggle.get()))
         roi_label = "validation ROI" if history_payload is None else f"ROI {history_position + 2}"
         self.origami_figure.suptitle(
-            f"Coarse identification map — {roi_label}; cached result, viewing does not rerun identification",
-            fontsize=12,
+            f"Step 1 candidate inspection — {roi_label} · cached detection\n"
+            f"Density threshold: {picks.density_threshold:g} normalized contrast · candidates still require Step 2 alignment",
+            fontsize=11,
         )
         PaintAnalysisApp._apply_origami_legend_visibility(self)
         self.origami_canvas.draw_idle()
@@ -14877,10 +15275,9 @@ class PaintAnalysisApp(tk.Tk):
         self.origami_last_rendered_plot_option = "Coarse identification density"
         self._configure_origami_navigation_controls()
         self.notebook.select(ORIGAMI_TAB)
-        active_bin_count = int(np.count_nonzero(component_labels >= 0))
         self.status.set(
-            f"Showing {active_bin_count:,} active coarse bins grouped into {component_count:,} candidate regions. "
-            "Point, site-prominence, grid-coverage, spacing, and optional correlation tests occur after this candidate-seeding step; site-gap and ΔBIC are QC only."
+            f"Showing {len(picks.regions):,} Step 1 candidates. Click a footprint or label to inspect its "
+            "localizations and available coarse template pose. Brightness and threshold contours are display-only."
         )
 
     def _draw_visible_origami_footprints(self, axis: Any, picks: OrigamiPickResult) -> tuple[int, int]:
@@ -15901,6 +16298,16 @@ class PaintAnalysisApp(tk.Tk):
             or bool(getattr(self.origami_toolbar, "mode", ""))
         ):
             return
+        if self.origami_last_rendered_plot_option == "Coarse identification density":
+            preview = self.__dict__.get("origami_coarse_preview")
+            if preview is not None:
+                selected = preview.candidate_at(event)
+                if selected is not None:
+                    self.origami_coarse_selected_index = selected
+                    preview.select(selected)
+                    PaintAnalysisApp._apply_origami_legend_visibility(self)
+                    self.origami_canvas.draw_idle()
+            return
         if self.origami_last_rendered_plot_option in {
             "Identified origami template matches",
             "Random ROI inspection",
@@ -16318,6 +16725,7 @@ class PaintAnalysisApp(tk.Tk):
 
         def apply():
             self.origami_type_count_order = list(items.get(0, tk.END))
+            self.origami_type_count_page.set(1)
             dialog.destroy()
             if self.origami_plot_option.get() == "Open vs closed":
                 self._plot_open_vs_closed()
@@ -16344,8 +16752,29 @@ class PaintAnalysisApp(tk.Tk):
         values_by_name = dict(zip(labels, [*counts, int(self.origami_multi_template_unclassified_count)]))
         saved_order = self.__dict__.get("origami_type_count_order", ())
         labels = [name for name in saved_order if name in values_by_name] + [name for name in labels if name not in saved_order]
+        # Bound the number of categories instead of shrinking hundreds of names.
+        # Physical inches keep the budget consistent on Retina/high-DPI canvases.
+        page_size = max(1, min(12, int(self.origami_figure.get_figwidth() / 1.15)))
+        page_count = max(1, math.ceil(len(labels) / page_size))
+        page_variable = self.__dict__.get("origami_type_count_page")
+        try:
+            page = int(page_variable.get()) if page_variable is not None else 1
+        except (tk.TclError, ValueError):
+            page = 1
+        page = max(1, min(page_count, page))
+        if page_variable is not None:
+            page_variable.set(page)
+        self.origami_type_count_page_count = page_count
+        start = (page - 1) * page_size
+        total_types = len(labels)
+        labels = labels[start:start + page_size]
+        page_description = f"Page {page}/{page_count} • types {start + 1}–{start + len(labels)} of {total_types}"
+        page_label = self.__dict__.get("origami_type_count_page_label")
+        if page_label is not None:
+            page_label.set(page_description)
         values = [values_by_name[name] for name in labels]
-        positions = [labels.index(name) for name in names]
+        visible_names = [name for name in names if name in labels]
+        positions = [labels.index(name) for name in visible_names]
         self.origami_figure.clear()
         self.origami_figure.set_layout_engine("constrained", w_pad=6 / 72, h_pad=6 / 72)
         axis = self.origami_figure.subplots(1, 1)
@@ -16367,10 +16796,11 @@ class PaintAnalysisApp(tk.Tk):
             ],
             dtype=float,
         )
+        probability_by_name = dict(zip(names, probability_sums))
         if np.any(probability_sums > 0.0):
             axis.scatter(
                 positions,
-                probability_sums,
+                [probability_by_name[name] for name in visible_names],
                 marker="D",
                 s=48,
                 facecolors="white",
@@ -16380,7 +16810,6 @@ class PaintAnalysisApp(tk.Tk):
                 label="Σ P(template | candidate)",
             )
             axis.legend(loc="upper right", fontsize=8)
-        probability_by_name = dict(zip(names, probability_sums))
         for position, name in enumerate(labels):
             count = values_by_name[name]
             probability_sum = float(probability_by_name.get(name, 0.0))
@@ -16390,14 +16819,22 @@ class PaintAnalysisApp(tk.Tk):
             axis.annotate(label, (position, max(count, probability_sum)),
                           xytext=(0, 10), textcoords="offset points", ha="center",
                           va="bottom", fontsize=9)
-        axis.set_ylim(0, max(1., max(values, default=0), float(np.max(probability_sums, initial=0))) * 1.23)
-        axis.set_xticks(np.arange(len(labels)), labels=labels, rotation=20, ha="right")
+        axis.set_ylim(0, max(1., max(values_by_name.values(), default=0), float(np.max(probability_sums, initial=0))) * 1.23)
+        # Wrap full names, including long filenames without spaces. No names are
+        # truncated, and count/probability annotations have one category's width.
+        display_labels = [textwrap.fill(name, width=14, break_on_hyphens=False,
+                                       replace_whitespace=False) for name in labels]
+        axis.set_xticks(np.arange(len(labels)), labels=display_labels, fontsize=9)
+        if page_count > 1:
+            axis.set_xlabel(page_description + "\nUse ◀ / ▶ or enter a page below")
         axis.set_ylabel("classified origami count")
-        axis.set_title(
+        title_lines = [
             f"Origami template classification ({sum(counts):,} assigned; "
-            f"{self.origami_multi_template_unclassified_count:,} unclassified)\n"
-            "Bars are hard assignments; diamonds sum equal-prior probabilities across all candidates"
-        )
+            f"{self.origami_multi_template_unclassified_count:,} unclassified)",
+            "Bars are hard assignments; diamonds sum equal-prior probabilities across all candidates",
+        ]
+        title_width = max(28, int(self.origami_figure.get_figwidth() * 10))
+        axis.set_title("\n".join(textwrap.fill(line, title_width) for line in title_lines))
         axis.grid(True, axis="y", alpha=0.25)
         PaintAnalysisApp._apply_origami_legend_visibility(self)
         self.origami_canvas.draw_idle()
@@ -16406,10 +16843,8 @@ class PaintAnalysisApp(tk.Tk):
         self._configure_origami_navigation_controls()
         self.notebook.select(ORIGAMI_TAB)
         self.status.set(
-            "Template counts: "
-            + ", ".join(f"{name}={count:,}" for name, count in zip(names, counts))
-            + f"; unclassified={self.origami_multi_template_unclassified_count:,}. "
-            "Choose a Classification view to inspect one type and build its separate overlays."
+            f"Template counts: {page_description}. "
+            "Use the page arrows or Go to inspect all types; the count scale is shared across pages."
         )
 
     def _plot_open_vs_closed(self) -> None:
@@ -18096,7 +18531,7 @@ class PaintAnalysisApp(tk.Tk):
             if int(state.get("origami_multi_template_counts", {}).get(name, -1)) != result["picks"].accepted_count:
                 raise ValueError(f"Saved counts disagree with assignments for {name}.")
 
-    def _install_origami_analysis(self, payload):
+    def _install_origami_analysis(self, payload, *, render=True):
         record_diagnostic("analysis_install_started")
         self.__dict__.pop("_origami_saved_classifications", None)
         # Validate the complete decoded archive before replacing the current session.
@@ -18130,6 +18565,11 @@ class PaintAnalysisApp(tk.Tk):
         for key in ANALYSIS_STATE_FIELDS:
             if key in state:
                 setattr(self, key, state[key])
+        self.drift_metadata = deepcopy(state.get("drift_metadata"))
+        # Archives predating the candidate inspector have no coarse poses.
+        self.origami_staged_candidate_poses = state.get("origami_staged_candidate_poses", [])
+        self.origami_coarse_selected_index = int(state.get("origami_coarse_selected_index", 0))
+        self.origami_coarse_preview = None
         self.origami_type_count_order = list(state.get("origami_type_count_order", ()))
         for key, value in payload["settings"].items():
             variable = self.__dict__.get(key)
@@ -18143,6 +18583,7 @@ class PaintAnalysisApp(tk.Tk):
             self.origami_plot_option.set("Origami type counts")
         self.hist_filter_enabled = {key: tk.BooleanVar(value=bool(value))
                                     for key, value in payload.get("filter_enabled", {}).items()}
+        self._plot_drift()
         self._refresh_filter_list()
         self._update_filter_bounds_label()
         self._update_roi_label()
@@ -18214,7 +18655,8 @@ class PaintAnalysisApp(tk.Tk):
         self._show_origami_stage("Identify")
         self._finish_origami_identification_progress("Loaded saved analysis; no reanalysis required.")
         record_diagnostic("analysis_restore_plot_started", plot=self.origami_plot_option.get())
-        self.render_origami_plot()
+        if render:
+            self.render_origami_plot()
         record_diagnostic("analysis_restore_plot_finished")
         self.notebook.select(ORIGAMI_TAB)
 

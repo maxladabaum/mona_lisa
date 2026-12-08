@@ -2138,6 +2138,7 @@ def _pick_template_supported_regions(
     minimum_points: int,
     alignment_dark_groups_nm: Sequence[dict] | None,
     progress_callback: Callable[[float, str], None] | None,
+    candidate_pose_output: list[dict[str, np.ndarray]] | None = None,
 ) -> tuple[list[np.ndarray], np.ndarray, np.ndarray, tuple[float, float, float, float], np.ndarray]:
     """Find bounded poses from shared bright fiducials, without connecting objects.
 
@@ -2266,6 +2267,12 @@ def _pick_template_supported_regions(
             continue
         region_index = len(regions)
         regions.append(points_nm[indices])
+        if candidate_pose_output is not None:
+            local_corners = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]]) * half_size
+            candidate_pose_output.append({
+                "corners_nm": local_corners @ rotation.T + center,
+                "template_points_nm": predicted.copy(),
+            })
         cluster_owners[clusters] = region_index
     if progress_callback is not None:
         progress_callback(
@@ -2368,12 +2375,15 @@ def pick_origami_candidates(
     candidate_template_points_nm: np.ndarray | None = None,
     alignment_dark_groups_nm: Sequence[dict] | None = None,
     progress_callback: Callable[[float, str], None] | None = None,
+    candidate_pose_output: list[dict[str, np.ndarray]] | None = None,
 ) -> tuple[list[np.ndarray], np.ndarray, np.ndarray, tuple[float, float, float, float], np.ndarray]:
     """Join density-supported signal before applying the localization minimum.
 
     With candidate_template_points_nm, search bounded poses of shared fiducials
     and ignore component joining. Otherwise component_connect_distance_nm bridges
     connected regions. connect_distance_nm bounds localization recovery.
+    candidate_pose_output optionally records retained coarse poses for display,
+    without changing candidate selection or the five-element return value.
     """
     points = np.asarray(points_nm, dtype=float)
     if points.ndim != 2 or points.shape[1] != 2:
@@ -2398,6 +2408,7 @@ def pick_origami_candidates(
             bin_size_nm=bin_size_nm, connect_distance_nm=connect_distance_nm,
             density_threshold=density_threshold, minimum_points=minimum_points,
             progress_callback=progress_callback,
+            candidate_pose_output=candidate_pose_output,
         )
     candidates = _pick_origami_regions(
         points,

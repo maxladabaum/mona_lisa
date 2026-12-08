@@ -12,7 +12,9 @@ from test_storage_copy import sample
 
 def export(app, output):
     app.output_root.set(str(output))
-    with patch('picklist_app.messagebox.showinfo'), patch('picklist_app.messagebox.showerror') as error:
+    output.mkdir(parents=True, exist_ok=True)
+    with patch('picklist_app.choose_new_export_directory', return_value=output), \
+         patch('picklist_app.messagebox.showinfo'), patch('picklist_app.messagebox.showerror') as error:
         app._generate_combined_storage()
         error.assert_not_called()
     return json.loads((output / 'storage_manifest.json').read_text())
@@ -53,6 +55,7 @@ def test_combined_export_maps_selected_runs_across_plates_and_preserves_zeroes(a
         assert run['selection_panels'] == original['selection_panels']
         assert (output / run['picklist']).exists()
         assert (output / run['mixing_recipe']).exists()
+        assert run['mixing_recipe'].startswith('mixing_recipes/')
     with (output / 'barcode_run_map.csv').open() as handle:
         rows = list(csv.DictReader(handle))
     assert [(r['Run name'], r['Barcode'], r['Destination plate'], r['Destination well']) for r in rows] == [
@@ -61,6 +64,8 @@ def test_combined_export_maps_selected_runs_across_plates_and_preserves_zeroes(a
         (second['run_name'], '11111110', 'Second plate', 'A01')]
     assert [float(r['Transfer volume (nL)']) for r in rows] == [100, 50, 200]
     assert [float(r['Transfer volume (uL)']) for r in rows] == [.1, .05, .2]
+    assert all(r['Mixing recipe file'].startswith('mixing_recipes/') and
+               (output / r['Mixing recipe file']).is_file() for r in rows)
     # Reconcile every reported well total against the actual exported picklists.
     for plate in manifest['destination_plates']:
         with (output / plate['picklist']).open() as handle:

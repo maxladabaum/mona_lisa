@@ -1,0 +1,6 @@
+Reagent,Source plate,Source well,Stock concentration (uM),Picklist source plate,Picklist source well,Stock details,Total required (uL),Common mix per run (uL),Common mix batch (uL),Common mix batch 125% (uL),Additional across runs (uL)
+Scaffold,,,,,,DNA 400 nM; TE 0.1X; Mg 0 mM; Na 0 mM,1.875,0.625,1.875,2.34375,0.0
+10X TE,,,,,,DNA 0 nM; TE 10X; Mg 0 mM; Na 0 mM,5.531250000000001,1.8437500000000002,5.531250000000001,6.914062500000001,0.0
+Mg (100 mM),,,,,,DNA 0 nM; TE 0X; Mg 100 mM; Na 0 mM,18.0,6.0,18.0,22.5,0.0
+Na (100 mM),,,,,,DNA 0 nM; TE 0X; Mg 0 mM; Na 100 mM,7.5,2.5,7.5,9.375,0.0
+DI Water,,,,,,Water,22.59375,7.53125,22.59375,28.2421875,0.0

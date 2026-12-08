@@ -42,7 +42,7 @@ def test_selected_old_codes_return_to_full_pool_and_saved_designs_match(app):
     app.barcode_guard.registry.reserve([reserved])
     before = deepcopy((app.storage_state, app.plate_state, app.barcode_guard.registry.state))
     selected = {run['id'] for run in original[:2]}
-    # Explicitly swap the two selected codes; the third remains protected.
+    # The obsolete external reservation is released; the unselected third run stays protected.
     def order(values):
         values[:] = [2, 255, 1, 0, *range(3, 255)]
     updates = []
@@ -53,7 +53,8 @@ def test_selected_old_codes_return_to_full_pool_and_saved_designs_match(app):
     assert updates[-1][0] == len(selected)
     assert [n for n, _ in updates] == sorted(n for n, _ in updates)
     assert any('Run 1' in text for _, text in updates)
-    assert [run['barcode_record']['bits'] for run in items] == ['00000001', '00000000', '00000010']
+    assert [run['barcode_record']['bits'] for run in items] == ['11111111', '00000001', '00000010']
+    assert next(r for r in registry['entries'] if r['id'] == 'external')['released']
     assert items[2] == original[2]
     assert len(registry['entries']) == len(before[2]['entries'])
     assert registry['events'][-1]['action'] == 'rerandomize_storage'
@@ -129,3 +130,116 @@ def test_cancel_and_insufficient_existing_wells_are_atomic(app):
         with pytest.raises(ValueError, match='existing wells'):
             rerandomize_storage(limited, {limited[0]['id']}, app.barcode_guard.registry, app.plate_state)
     assert (app.storage_state, app.plate_state, app.barcode_guard.registry.state) == before
+
+
+@pytest.mark.parametrize('selected_count', [1, 3])
+def test_rgb_rerandomization_refreshes_full_storage_bundle(app, tmp_path, selected_count, monkeypatch):
+    import csv
+    from pathlib import Path
+    import numpy as np
+    from PIL import Image
+    from alignment_reconstruction import AlignmentModel, AlignmentSettings
+
+    rgb = app.rgb_image_view
+    rgb.auto_export_templates.set(False)
+    rgb.optimize_enabled.set(False)
+    rgb.alignment_enabled.set(False)
+    rgb.barcode_bit_count.set('8'); rgb._bit_count_changed()
+    rgb.tile_count.set('1'); rgb._tile_count_changed()
+    rgb.max_volume.set('1000')
+    rgb.gaussian_fwhm.set('5.5'); rgb.gaussian_exposure.set('2.3')
+    source = tmp_path / 'source.png'
+    Image.new('RGB', (6, 8), (100, 150, 200)).save(source)
+    rgb.image_path.set(str(source))
+    with patch('rgb_image_view.messagebox.showerror') as error:
+        rgb._load(); rgb._prepare()
+        error.assert_not_called()
+    assert len(rgb.runs) == 3
+    model = AlignmentModel(rgb.snapshot['designs'], AlignmentSettings(), 5.5, 2.3, seed=42)
+    rgb.snapshot['alignment_simulation'] = model.expected(rgb.snapshot['designs']).metadata
+    rgb.snapshot['alignment_example_seed'] = 123
+    with patch('rgb_image_view.messagebox.showerror') as error:
+        rgb._store()
+        error.assert_not_called()
+    before = deepcopy(app._storage_items())
+
+    def export_folder(name):
+        output = tmp_path / name; output.mkdir()
+        app._select_all_storage()
+        with patch('picklist_app.choose_new_export_directory', return_value=output), \
+             patch('picklist_app.messagebox.showinfo'), patch('picklist_app.messagebox.showerror') as error:
+            app._generate_combined_storage()
+            error.assert_not_called()
+        return output
+
+    initial = export_folder('before')
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / 'paint_analysis'))
+    from origami_composite import saved_rgb_batch_mapping
+    from paint_analysis_gui import load_custom_template_metadata, logical_bit_model_from_metadata
+    for iteration, first_code in enumerate((255, 200)):
+        selected_ids = [run['id'] for run in before[:selected_count]]
+        app.storage_tree.selection_set(selected_ids)
+        def order(values):
+            preferred = list(range(first_code, first_code - 3, -1))
+            values[:] = preferred + [value for value in values if value not in preferred]
+        with patch('barcode_registry.random.shuffle', side_effect=order), \
+             patch('picklist_app.messagebox.askyesno', return_value=True), \
+             patch('picklist_app.messagebox.showerror') as error:
+            app._rerandomize_storage_barcodes()
+            error.assert_not_called()
+        assert not rgb.runs and not rgb.snapshot
+        assert str(rgb.export_button['state']) == 'disabled'
+        assert str(rgb.recipe_export_button['state']) == 'disabled'
+        current = app._storage_items()
+        codes = [run['image_design']['barcode_code'] for run in current]
+        assert codes[:selected_count] == list(range(first_code, first_code - selected_count, -1))
+        for old, new in zip(before, current):
+            assert old['image_design']['image_sites'] == new['image_design']['image_sites']
+            assert old['destination_wells'] == new['destination_wells']
+            for field in ('gaussian_reconstruction', 'alignment_simulation', 'alignment_example_seed'):
+                assert old[field] == new[field]
+            assert [entry['code'] for entry in new['image_geometry']['codebook']] == codes
+            assert_binary_transfers(new)
+            assert_saved_roles(new)
+        batch_id = current[0]['image_batch_id']
+        assert [e['code'] for e in app.storage_state['rgb_batches'][batch_id]['geometry']['codebook']] == codes
+        assert [r['barcode_record']['bits'] for r in current[selected_count:]] == [r['barcode_record']['bits'] for r in before[selected_count:]]
+        persisted = json.loads(picklist_app.STORAGE_STATE_PATH.read_text())
+        assert persisted['rgb_batches'] == json.loads(json.dumps(app.storage_state['rgb_batches']))
+        # Export uses persisted state, without relying on the old RGB tab snapshot.
+        app.storage_state = persisted
+        output = export_folder('after_{}'.format(iteration))
+        image = json.loads((output / 'image_manifest.json').read_text())
+        storage = json.loads((output / 'storage_manifest.json').read_text())
+        templates = json.loads((output / 'alignment_templates/manifest.json').read_text())
+        assert len(storage['rgb_batches']) == 1  # A partial reassignment remains one complete image.
+        assert not image['storage_export']['partial_batch']
+        assert [d['barcode_code'] for d in image['designs']] == codes
+        assert [d['code'] for d in image['geometry']['codebook']] == codes
+        assert image['gaussian_reconstruction']['fwhm_nm'] == 5.5
+        assert image['gaussian_reconstruction']['exposure'] == 2.3
+        with (output / 'pixel_assignments.csv').open() as handle:
+            assignments = list(csv.DictReader(handle))
+        for run, entry in zip(current, templates['templates']):
+            bits = run['barcode_record']['bits']
+            assert ''.join(map(str, entry['bits'])) == bits
+            metadata = load_custom_template_metadata(output / 'alignment_templates' / entry['png'])
+            assert list(logical_bit_model_from_metadata(metadata)['active_bits']) == [bit == '1' for bit in bits]
+            rows = [row for row in assignments if row['design'] == run['run_name']]
+            assert rows and all(row['barcode_bits'] == bits for row in rows)
+            record = next(r for r in storage['runs'] if r['id'] == run['id'])
+            assert record['barcode'] == bits
+            with (output / record['mixing_recipe']).open() as handle:
+                recipe = list(csv.DictReader(handle))
+            assert [float(r['Volume_uL']) for r in recipe] == pytest.approx([r['Volume_uL'] for r in run['mixing_recipe']])
+        with (output / 'barcode_run_map.csv').open() as handle:
+            assert {r['Barcode'] for r in csv.DictReader(handle)} == {r['barcode_record']['bits'] for r in current}
+        grid = np.array([[x*9.9+(10 if x>=6 else 0), y*5.1] for x in range(12) for y in range(8)])
+        names = [Path(entry['png']).stem for entry in templates['templates']]
+        _, _, mappings, _ = saved_rgb_batch_mapping(image, names, grid, {})
+        for name, run in zip(names, current):
+            assert mappings[name]['code'] == run['barcode_record']['bits']
+            for axis in ('x_shift_nm', 'y_shift_nm'):
+                assert mappings[name][axis] == run['image_design'][axis]
+        for filename in ('quantized_rgb.png', 'gaussian_reconstruction.png', 'alignment_example.png'):
+            assert (output / filename).read_bytes() == (initial / filename).read_bytes()

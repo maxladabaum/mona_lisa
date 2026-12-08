@@ -113,6 +113,43 @@ class BarcodeRegistry:
         temporary.write_text(json.dumps(self.state, indent=2) + '\n')
         temporary.replace(self.path)
 
+    def reconcile_storage(self, records, *, save=True):
+        """Make active reservations exactly match Storage, retaining released history."""
+        wanted = {(record['experiment'], record['id']): deepcopy(record) for record in records}
+        before = deepcopy(self.state)
+        added, updated, released = [], [], []
+        for existing in self.entries:
+            key = (existing['experiment'], existing['id'])
+            current = wanted.pop(key, None)
+            if current is None:
+                if not existing.get('released'):
+                    existing['released'] = True
+                    released.append(dict(experiment=key[0], id=key[1]))
+                continue
+            current['released'] = False
+            # Legacy RGB records are reconstructed on demand; their generated
+            # timestamp must not cause a write on every availability check.
+            current['created_utc'] = existing.get('created_utc', current['created_utc'])
+            if current != existing:
+                updated.append(deepcopy(existing))
+                existing.clear()
+                existing.update(current)
+        for key, current in wanted.items():
+            current['released'] = False
+            self.entries.append(current)
+            added.append(dict(experiment=key[0], id=key[1]))
+        changes = dict(added=len(added), updated=len(updated), released=len(released))
+        if any(changes.values()):
+            self.state['events'].append(dict(action='reconcile_storage', time=now(),
+                                             added=added, released=released, previous_records=updated))
+            if save:
+                try:
+                    self.save()
+                except OSError:
+                    self.state = before
+                    raise
+        return changes
+
     def check(self, candidate, additional=()):
         for entry in [*self.entries, *additional]:
             if entry.get('released') or entry['experiment'] != candidate['experiment'] or entry['id'] == candidate['id']:
@@ -172,8 +209,8 @@ class BarcodeRegistry:
                       '{batch} selected for this pending batch. {available} remain available.').format(
                           **counts, pool=template['experiment'])
         raise ValueError('All codes in this {}-bit schema are used or reserved.{}\n'
-                         'Review older reservations in Replacements → Registry…; removing a row from Storage does not release its barcode. '
-                         'Release only codes that no longer need protection in this pool, or reduce the batch size. Nothing was saved.'.format(len(groups), detail))
+                         'Remove obsolete runs from Storage to release their codes, or reduce the batch size. '
+                         'Storage is the repository for used codes. Nothing was saved.'.format(len(groups), detail))
 
     def capacity(self, template, stored=(), additional=(), even_parity=False):
         """Count distinct available patterns, separating historical and batch reservations."""

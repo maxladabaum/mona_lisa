@@ -11,7 +11,7 @@ def test_rgb_targets_are_independent_and_persist(tmp_path, monkeypatch):
     app.withdraw()
     try:
         assert {v.title for v in app.set_views} == {
-            'Yaritza Extensions', 'Aptamers', 'Soyeon MB', 'miRNA', 'MB',
+            'Yaritza Extensions', 'Aptamers', 'Soyeon MB', 'miRNA', 'MB', 'MK_fold',
             'PAINT P1', 'PAINT R1', 'LowConc PAINT R1',
         }
         for manual_view in app.set_views:

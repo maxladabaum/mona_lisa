@@ -1,0 +1,10 @@
+Run ID,Run name,Barcode,Barcode bits,Experiment / pool,Destination plate,Destination well,Transfer volume (nL),Transfer volume (uL),Picklist file,Mixing recipe file
+1b13efd8fbfd4e5985b50ebe86d7b8e1,smile_v3,,,,Destination[1],A07,14000.0,14.0,picklist_combined.csv,mixing_recipes/mixing_recipe_01_smile_v3.csv
+1b13efd8fbfd4e5985b50ebe86d7b8e1,smile_v3,,,,Destination[1],A08,14000.0,14.0,picklist_combined.csv,mixing_recipes/mixing_recipe_01_smile_v3.csv
+1b13efd8fbfd4e5985b50ebe86d7b8e1,smile_v3,,,,Destination[1],A09,3500.0,3.5,picklist_combined.csv,mixing_recipes/mixing_recipe_01_smile_v3.csv
+ec06dd9bf2b3494a86d1d7aa2a69004a,smile_v1,,,,Destination[1],A01,14000.0,14.0,picklist_combined.csv,mixing_recipes/mixing_recipe_02_smile_v1.csv
+ec06dd9bf2b3494a86d1d7aa2a69004a,smile_v1,,,,Destination[1],A02,14000.0,14.0,picklist_combined.csv,mixing_recipes/mixing_recipe_02_smile_v1.csv
+ec06dd9bf2b3494a86d1d7aa2a69004a,smile_v1,,,,Destination[1],A03,3500.0,3.5,picklist_combined.csv,mixing_recipes/mixing_recipe_02_smile_v1.csv
+4ed99934d842420087038b4143703114,smile_v2,,,,Destination[1],A04,14000.0,14.0,picklist_combined.csv,mixing_recipes/mixing_recipe_03_smile_v2.csv
+4ed99934d842420087038b4143703114,smile_v2,,,,Destination[1],A05,14000.0,14.0,picklist_combined.csv,mixing_recipes/mixing_recipe_03_smile_v2.csv
+4ed99934d842420087038b4143703114,smile_v2,,,,Destination[1],A06,3500.0,3.5,picklist_combined.csv,mixing_recipes/mixing_recipe_03_smile_v2.csv

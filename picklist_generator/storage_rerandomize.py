@@ -23,6 +23,7 @@ def rerandomize_storage(items, selected_ids, registry, plate_state, progress=Non
     if old_ids & {record['id'] for record in protected}:
         raise ValueError('Some selected rows share a barcode reservation with unselected rows. Select those rows together.')
     staged_registry = deepcopy(registry)
+    staged_registry.reconcile_storage(storage_records(items), save=False)
     previous = [record for record in staged_registry.entries if record['id'] in old_ids]
     staged_registry.state['entries'] = [record for record in staged_registry.entries if record['id'] not in old_ids]
     changed = []

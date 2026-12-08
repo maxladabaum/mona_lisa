@@ -149,9 +149,10 @@ def apply_site_fractions(run, fractions, plate_size, removed_sources=()):
         result['selection_panels'][0] = selection_panel(design)
         result['design_names'] = [name for name, value in design['site_fractions'].items() if value > 0]
         result['design_names'].extend(row['Name'] for row in result.get('d_biotin', {}).get('staples', []))
-        # Predictions for the original intensities no longer describe this copy.
-        for field in ('gaussian_reconstruction', 'alignment_simulation', 'alignment_example_seed', 'image_optimization'):
-            result.pop(field, None)
+        # Barcode-only edits do not change the image or its rendering settings.
+        if design['image_sites'] != run['image_design']['image_sites']:
+            for field in ('gaussian_reconstruction', 'alignment_simulation', 'alignment_example_seed', 'image_optimization'):
+                result.pop(field, None)
     return result
 
 

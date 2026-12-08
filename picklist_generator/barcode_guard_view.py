@@ -40,7 +40,7 @@ class BarcodeGuard(ttk.LabelFrame):
         self.bit_count_picker.pack(side='left',padx=4)
         ttk.Label(top,textvariable=self.schema_name,wraplength=180).pack(side='left',padx=4)
         for label, callback in [('Load shared schema…',self.load_schema),
-                                ('Import used codes…',self.import_log),('Registry…',self.show_registry)]:
+                                ('Import barcode history…',self.import_log),('Registry…',self.show_registry)]:
             ttk.Button(top,text=label,command=callback).pack(side='left',padx=3)
         actions = ttk.Frame(self); actions.pack(fill='x',pady=3)
         ttk.Label(actions,text='Apply unused code to').pack(side='left')
@@ -53,7 +53,7 @@ class BarcodeGuard(ttk.LabelFrame):
         self.sync_storage()
         legacy_count=sum(not item.get('barcode_record') and not item.get('image_design') for item in app._storage_items())
         if legacy_count:
-            ttk.Label(self,text=f'{legacy_count} older manual runs lack barcode metadata; import their used-code log before treating codes as available.',
+            ttk.Label(self,text=f'{legacy_count} older manual runs lack barcode metadata; regenerate and store them with barcodes to protect their codes.',
                       foreground='#a40000',wraplength=1000).pack(anchor='w')
         self.experiment.trace_add('write',self.changed)
         self.count.trace_add('write',self.changed)
@@ -115,13 +115,7 @@ class BarcodeGuard(ttk.LabelFrame):
         self.changed()
 
     def sync_storage(self):
-        entries=[]
-        for item in self.app._storage_items():
-            if item.get('barcode_record'):
-                entries.append(item['barcode_record'])
-            elif item.get('image_design'):
-                entries.append(from_rgb(item,item.get('barcode_experiment','Default')))
-        self.registry.reserve(entries,check=False)
+        return self.registry.reconcile_storage(storage_records(self.app._storage_items()))
 
     def fractions(self):
         fractions={}
@@ -143,11 +137,13 @@ class BarcodeGuard(ttk.LabelFrame):
         if not self.enabled.get():
             return None
         entry=self.manual_record()
+        self.sync_storage()
         self.registry.check(entry)
         check_storage_unique(entry, storage_records(self.app._storage_items()))
         return entry
 
     def refresh(self):
+        self.sync_storage()
         self._update_site_outlines()
         if not self.enabled.get():
             self.status.set('No barcode — replacements are unrestricted')
@@ -209,7 +205,7 @@ class BarcodeGuard(ttk.LabelFrame):
             try:
                 count=self.registry.import_payload(json.loads(Path(path).read_text()),self.experiment.get().strip())
                 self.refresh()
-                messagebox.showinfo('Codes imported','{} reservations imported into {}.'.format(count,self.experiment.get()),parent=self)
+                messagebox.showinfo('Barcode history imported','{} records imported into {}. Only runs currently in Storage reserve codes; unmatched history is released.'.format(count,self.experiment.get()),parent=self)
             except (ValueError,KeyError,OSError,TypeError) as exc:messagebox.showerror('Cannot import codes',str(exc),parent=self)
 
     def select_unused(self):
@@ -228,6 +224,7 @@ class BarcodeGuard(ttk.LabelFrame):
         return view, names, controlled
 
     def assign_unique(self, *, randomize=False):
+        self.sync_storage()
         # The flag requests a fresh preview; every new assignment is random.
         view, names, controlled = self.assignment_source()
         current = None
@@ -296,16 +293,19 @@ class BarcodeGuard(ttk.LabelFrame):
 
     def assign_storage_codes(self, runs, plate_size):
         from storage_copy import assign_fresh_barcodes
-        stored = storage_records([*self.app._storage_items(), *self.app.storage_clipboard])
+        self.sync_storage()
+        stored = storage_records(self.app._storage_items())
         return assign_fresh_barcodes(runs, self.registry, stored, plate_size)
 
     def check_storage_codes(self, entries):
+        self.sync_storage()
         stored = storage_records(self.app._storage_items())
         for index, entry in enumerate(entries):
             check_storage_unique(entry, [*stored, *entries[:index]])
             self.registry.check(entry, entries[:index])
 
     def attach_rgb(self,runs,experiment=None):
+        self.sync_storage()
         experiment=experiment or self.experiment.get()
         entries=[from_rgb(run,experiment) for run in runs]
         for index,entry in enumerate(entries):self.registry.check(entry,entries[:index])
@@ -314,11 +314,14 @@ class BarcodeGuard(ttk.LabelFrame):
         return entries
 
     def reserve_runs(self,runs):
+        # CSV exports do not own codes; reserve only after successful storage.
+        self.sync_storage()
         entries=[run['barcode_record'] for run in runs]
-        self.registry.reserve(entries)
-        self.refresh()
+        for index, entry in enumerate(entries):
+            self.registry.check(entry, entries[:index])
 
     def check_preview(self):
+        self.sync_storage()
         entry=getattr(self.app,'last_barcode_record',None)
         if entry:
             self.registry.check(entry)
@@ -328,15 +331,16 @@ class BarcodeGuard(ttk.LabelFrame):
         entry=getattr(self.app,'last_barcode_record',None)
         if entry:
             if run_name:entry['run_name']=run_name
-            self.registry.reserve([entry]);self.refresh()
+            self.check_preview()
 
     def show_registry(self):
+        self.sync_storage()
         experiment = self.experiment.get().strip()
         window=tk.Toplevel(self);window.title('Barcode reservations — '+experiment)
         summary = tk.StringVar()
         ttk.Label(window, textvariable=summary, padding=8).pack(fill='x')
         unstored_only = tk.BooleanVar(value=False)
-        ttk.Checkbutton(window, text='Show only active reservations absent from Storage', variable=unstored_only,
+        ttk.Checkbutton(window, text='Show released history only', variable=unstored_only,
                         command=lambda: redraw()).pack(anchor='w', padx=8)
         columns=('Run','Code','Plate','Wells','Origin','State')
         tree=ttk.Treeview(window,columns=columns,show='headings',selectmode='browse')
@@ -344,45 +348,19 @@ class BarcodeGuard(ttk.LabelFrame):
         tree.pack(fill='both',expand=True)
         entries=[]
         def redraw():
-            stored = storage_records(self.app._storage_items())
-            old = self.registry.unstored_entries(stored, experiment)
+            self.sync_storage()
             pool = [r for r in self.registry.entries if r['experiment'] == experiment]
-            entries[:] = old if unstored_only.get() else pool
-            summary.set('{} active reservations in {} · {} absent from Storage. Removed rows keep their reservations until released.'.format(
-                sum(not r.get('released') for r in pool), experiment, len(old)))
+            entries[:] = [r for r in pool if r.get('released')] if unstored_only.get() else pool
+            summary.set('{} active reservations in {}. Codes are released automatically when their runs leave Storage.'.format(
+                sum(not r.get('released') for r in pool), experiment))
             tree.delete(*tree.get_children())
             for i,r in enumerate(entries):tree.insert('', 'end',iid=str(i),values=(r['run_name'],r['bits'],r['destination_plate_name'],','.join(r['destination_wells']),r['origin'],'Released' if r.get('released') else 'Reserved'))
-        def release():
-            if not tree.selection():return
-            entry=entries[int(tree.selection()[0])]
-            if entry.get('released'):return
-            if messagebox.askyesno('Release barcode reservation?', 'Release {} ({})? Automatic assignment will still avoid this code while it is present in Storage.'.format(entry['bits'],entry['run_name']),parent=window):
-                self.registry.release(entry);redraw();self.refresh()
         def export():
             path=filedialog.asksaveasfilename(parent=window,defaultextension='.json',initialfile='barcode_registry.json')
             if path:
                 try:Path(path).write_text(json.dumps(self.registry.state,indent=2)+'\n')
                 except OSError as exc:messagebox.showerror('Cannot export registry',str(exc),parent=window)
-        def release_unstored():
-            stored = storage_records(self.app._storage_items())
-            count = len(self.registry.unstored_entries(stored, experiment))
-            if not count:
-                messagebox.showinfo('No older reservations', 'No active reservations absent from Storage were found in this pool.', parent=window)
-                return
-            if not messagebox.askyesno('Release older barcode reservations?',
-                    'Release {} reservations in {!r} that are absent from Storage?\n\n'
-                    'Their barcodes may be reused. Only do this if those older samples no longer need protection in this pool. '
-                    'Codes still present in Storage remain protected.'.format(count, experiment), parent=window):
-                return
-            try:
-                self.registry.release_unstored(storage_records(self.app._storage_items()), experiment)
-            except OSError as exc:
-                messagebox.showerror('Could not release reservations', str(exc), parent=window)
-                return
-            redraw();self.refresh()
         actions=ttk.Frame(window);actions.pack(fill='x')
-        ttk.Button(actions,text='Release selected reservation…',command=release).pack(side='left')
-        ttk.Button(actions,text='Release reservations absent from Storage…',command=release_unstored).pack(side='left')
         ttk.Button(actions,text='Export registry…',command=export).pack(side='left')
-        ttk.Label(window,text='Reservations survive removal from storage. Released records remain in this audit log.').pack()
+        ttk.Label(window,text='Storage owns used codes. Released records remain as history; exported files do not reserve codes.').pack()
         redraw()

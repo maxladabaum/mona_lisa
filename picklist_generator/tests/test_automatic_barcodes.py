@@ -277,4 +277,6 @@ def test_code_collision_arriving_during_picker_aborts_paste(app):
         assert 'Already used in Storage' in error.call_args.args[1]
     assert len(app._storage_items()) == 2
     assert app._storage_items()[0] == source
-    assert app.barcode_guard.registry.state == registry_before
+    assert app.barcode_guard.registry.entries[:len(registry_before['entries'])] == registry_before['entries']
+    assert {r['id'] for r in app.barcode_guard.registry.entries if not r['released']} == {
+        run['barcode_record']['id'] for run in app._storage_items()}

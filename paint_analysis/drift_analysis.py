@@ -255,6 +255,23 @@ def _edge_safe_rcc(
     return lib.minimize_shifts(shifts_x, shifts_y)
 
 
+def prepare_rcc_localizations(locs: pd.DataFrame) -> pd.DataFrame:
+    """Supply missing render widths on an estimation-only view of the data.
+
+    Picasso's RCC uses Gaussian rendering with a one-camera-pixel minimum
+    width, but still requires both precision columns. For coordinate-only
+    files, use that same width without inventing measured precision in the
+    source or corrected localization tables.
+    """
+    missing = [name for name in ("lpx", "lpy") if name not in locs]
+    if not missing:
+        return locs
+    prepared = locs.copy(deep=False)
+    for name in missing:
+        prepared[name] = np.float32(1.0)
+    return prepared
+
+
 def undrift_rcc_with_lattice_suppression(
     locs: pd.DataFrame,
     info: list[dict[str, Any]],
@@ -271,7 +288,7 @@ def undrift_rcc_with_lattice_suppression(
         raise ValueError("Pixel size must be positive for RCC lattice suppression.")
 
     bounds, segments = postprocess.segment(
-        locs,
+        prepare_rcc_localizations(locs),
         info,
         int(segmentation),
         {"blur_method": "gaussian", "min_blur_width": 1},
@@ -290,7 +307,9 @@ def undrift_rcc_with_lattice_suppression(
             "y": drift_y_spline(frame_times),
         }
     )
-    corrected_locs = postprocess.apply_drift(locs, info, drift=drift)
+    # Picasso applies drift in place. The estimation table may share its
+    # coordinate arrays with the raw data, so own the result before updating.
+    corrected_locs = postprocess.apply_drift(locs.copy(), info, drift=drift)
     return drift, corrected_locs
 
 

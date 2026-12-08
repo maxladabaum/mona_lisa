@@ -22,7 +22,7 @@ def well_volume_records(volumes):
             for well, values in volumes.items()]
 
 
-def export_storage_manifest(output, runs, plate_exports, recipe_files):
+def export_storage_manifest(output, runs, plate_exports, recipe_files, master_mix=None, rgb_batches=None):
     """Use exported filenames and stored metadata; never reconstruct from live settings."""
     if len(recipe_files) != len(runs):
         raise ValueError('Each exported run must have a mixing recipe filename.')
@@ -33,11 +33,20 @@ def export_storage_manifest(output, runs, plate_exports, recipe_files):
                     volume_description='Sum of picklist transfers delivered into each destination well in this export; excludes separately added mixing reagents and prior well contents.',
                     barcode_run_map='barcode_run_map.csv', destination_plates=deepcopy(plate_exports), runs=[])
     rows = []
+    if master_mix is not None:
+        manifest['master_mix'] = deepcopy(master_mix)
+    if rgb_batches:
+        manifest['rgb_batches'] = deepcopy(rgb_batches)
     plate_volumes = defaultdict(lambda: defaultdict(list))
     for index, (run, recipe_file) in enumerate(zip(runs, recipe_files), 1):
         plate = run.get('destination_plate_name') or run['picklist'][0]['Destination Plate Name']
         wells = list(dict.fromkeys(row['Destination Well'] for row in run['picklist']))
+        if run.get('source_exclusions'):
+            wells = run['destination_wells']
         volumes = defaultdict(list)
+        for well in wells:
+            volumes[well]
+            plate_volumes[plate][well]
         for transfer in run['picklist']:
             well = transfer['Destination Well']
             volume = float(transfer['Transfer Volume'])
@@ -49,7 +58,7 @@ def export_storage_manifest(output, runs, plate_exports, recipe_files):
         name = str(run.get('run_name', '')).strip() or 'run_{}'.format(index)
         record = {field: deepcopy(run[field]) for field in (
             'id', 'source_run_id', 'created_utc', 'design_names', 'replacement_percentage',
-            'image_design', 'd_biotin', 'barcode_rerandomized_utc') if field in run}
+            'image_design', 'd_biotin', 'barcode_rerandomized_utc', 'destination_reassigned_utc', 'source_exclusions') if field in run}
         record.update(run_name=name, barcode=barcode['bits'] if barcode else None,
                       barcode_record=barcode,
                       barcode_status='assigned' if barcode else 'not saved',
@@ -59,7 +68,7 @@ def export_storage_manifest(output, runs, plate_exports, recipe_files):
                       destination_well_volumes=well_volume_records(volumes),
                       total_transfer_volume_nl=fsum(v for values in volumes.values() for v in values),
                       total_transfer_volume_ul=fsum(v for values in volumes.values() for v in values) / 1000,
-                      picklist=plates[plate]['picklist'], mixing_recipe=Path(recipe_file).name,
+                      picklist=plates[plate]['picklist'], mixing_recipe=Path(recipe_file).as_posix(),
                       selection_panels=merged_selection_panels(run.get('selection_panels', []),
                           (run.get('barcode_assignment') or {}).get('panels', [])))
         plan = run.get('replacement_plan') or {}

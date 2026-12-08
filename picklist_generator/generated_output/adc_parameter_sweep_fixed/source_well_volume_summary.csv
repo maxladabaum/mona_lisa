@@ -1,0 +1,309 @@
+Rank,Source plate,Source well,Total withdrawn (nL),Total withdrawn (uL),Transfer count,Role,Staple
+1,SourcePlate7[7],B2,32000.0,32.0,256,Fiducial (always ON),U-Apt_H01-01_R1
+1,SourcePlate7[7],C2,32000.0,32.0,256,Fiducial (always ON),U-Apt_H03-01_R1
+1,SourcePlate7[7],G23,32000.0,32.0,256,Fiducial (always ON),U-Apt_H07-12_R1
+1,SourcePlate7[7],I23,32000.0,32.0,256,Fiducial (always ON),U-Apt_H09-12_R1
+1,SourcePlate7[7],M2,32000.0,32.0,256,Fiducial (always ON),U-Apt_H13-01_R1
+1,SourcePlate7[7],O2,32000.0,32.0,256,Fiducial (always ON),U-Apt_H15-01_R1
+1,SourcePlate8[8],P17,32000.0,32.0,256,Biotin,D-Biotin_H01-01
+1,SourcePlate8[8],P18,32000.0,32.0,256,Biotin,D-Biotin_H01-05
+1,SourcePlate8[8],P19,32000.0,32.0,256,Biotin,D-Biotin_H01-08
+1,SourcePlate8[8],P20,32000.0,32.0,256,Biotin,D-Biotin_H01-12
+1,SourcePlate8[8],P21,32000.0,32.0,256,Biotin,D-Biotin_H15-01
+1,SourcePlate8[8],P22,32000.0,32.0,256,Biotin,D-Biotin_H15-05
+1,SourcePlate8[8],P23,32000.0,32.0,256,Biotin,D-Biotin_H15-08
+1,SourcePlate8[8],P24,32000.0,32.0,256,Biotin,D-Biotin_H15-12
+2,SourcePlate7[7],B13,16000.0,16.0,128,Barcode bit 7 (ON),U-Apt_H01-07_R1
+2,SourcePlate7[7],B17,16000.0,16.0,128,Barcode bit 4 (ON),U-Apt_H01-09_R1
+2,SourcePlate7[7],B21,16000.0,16.0,128,Barcode bit 1 (ON),U-Apt_H01-11_R1
+2,SourcePlate7[7],C13,16000.0,16.0,128,Barcode bit 7 (ON),U-Apt_H03-07_R1
+2,SourcePlate7[7],C17,16000.0,16.0,128,Barcode bit 4 (ON),U-Apt_H03-09_R1
+2,SourcePlate7[7],C21,16000.0,16.0,128,Barcode bit 1 (ON),U-Apt_H03-11_R1
+2,SourcePlate7[7],G15,16000.0,16.0,128,Barcode bit 6 (ON),U-Apt_H07-08_R1
+2,SourcePlate7[7],G19,16000.0,16.0,128,Barcode bit 3 (ON),U-Apt_H07-10_R1
+2,SourcePlate7[7],I15,16000.0,16.0,128,Barcode bit 6 (ON),U-Apt_H09-08_R1
+2,SourcePlate7[7],I19,16000.0,16.0,128,Barcode bit 3 (ON),U-Apt_H09-10_R1
+2,SourcePlate7[7],M13,16000.0,16.0,128,Barcode bit 8 (ON),U-Apt_H13-07_R1
+2,SourcePlate7[7],M17,16000.0,16.0,128,Barcode bit 5 (ON),U-Apt_H13-09_R1
+2,SourcePlate7[7],M21,16000.0,16.0,128,Barcode bit 2 (ON),U-Apt_H13-11_R1
+2,SourcePlate7[7],O13,16000.0,16.0,128,Barcode bit 8 (ON),U-Apt_H15-07_R1
+2,SourcePlate7[7],O17,16000.0,16.0,128,Barcode bit 5 (ON),U-Apt_H15-09_R1
+2,SourcePlate7[7],O21,16000.0,16.0,128,Barcode bit 2 (ON),U-Apt_H15-11_R1
+3,SourcePlate8[8],A03,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],A04,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],A06,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],A07,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],C15,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],E22,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],G03,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],G04,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],G05,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],G06,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],G07,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],G15,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],G17,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],J02,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],J03,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],J04,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],J05,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],J06,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],K03,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],K04,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],K05,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],K06,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],K07,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],K15,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],L02,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],L03,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],L04,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],L05,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],L06,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],L14,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],O03,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],O04,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],O06,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],O07,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],P02,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],P03,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],P04,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],P05,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],P06,7450.0,7.45,244,Base staple,
+3,SourcePlate8[8],P14,7450.0,7.45,244,Base staple,
+4,SourcePlate8[8],A01,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],A09,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],A11,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],A13,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],A15,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],A16,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],B02,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],B03,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],B06,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],B07,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],B09,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],B12,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],B13,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],B15,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],C01,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],C03,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],C04,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],C05,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],C06,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],C07,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],C08,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],C09,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],C10,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],C12,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],C13,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],C19,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],C20,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],C21,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],C22,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],D02,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],D03,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],D05,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],D06,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],D07,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],D09,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],D11,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],D12,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],D13,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],E01,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],E03,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],E04,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],E05,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],E06,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],E07,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],E08,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],E09,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],E10,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],E11,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],E12,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],E13,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],E14,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],E15,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],E16,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],E19,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],E20,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],E21,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],F02,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],F03,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],F04,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],F06,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],F07,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],F09,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],F10,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],F11,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],F12,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],F13,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],F14,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],F15,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],G01,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],G08,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],G09,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],G11,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],G13,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],G16,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],G20,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],G21,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],G23,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],H02,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],H03,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],H04,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],H05,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],H06,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],H07,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],H08,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],H09,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],H10,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],H12,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],H13,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],H15,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],I01,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],I02,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],I03,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],I04,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],I05,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],I06,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],I07,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],I08,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],I09,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],I10,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],I11,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],I12,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],I13,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],I14,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],I15,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],I16,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],J09,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],J11,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],J13,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],J14,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],J15,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],K01,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],K02,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],K08,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],K09,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],K10,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],K11,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],K12,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],K13,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],K14,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],K16,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],K19,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],K20,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],K21,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],K22,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],K23,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],K24,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],L09,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],L11,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],L13,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],M01,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],M02,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],M03,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],M04,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],M05,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],M06,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],M07,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],M08,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],M09,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],M10,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],M11,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],M12,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],M13,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],M14,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],M15,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],M19,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],M20,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],M21,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],M22,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],M23,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],M24,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],N02,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],N03,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],N04,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],N05,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],N06,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],N07,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],N08,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],N09,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],N10,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],N11,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],N12,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],N13,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],N14,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],N15,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],O01,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],O02,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],O10,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],O12,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],O19,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],O20,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],O21,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],O22,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],O23,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],O24,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],P07,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],P08,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],P09,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],P10,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],P11,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],P12,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],P13,6400.0,6.4,256,Base staple,
+4,SourcePlate8[8],P15,6400.0,6.4,256,Base staple,
+5,SourcePlate7[7],B3,3750.0,3.75,48,Design extension,U-Apt_H01-02_R1
+5,SourcePlate7[7],B5,3750.0,3.75,48,Design extension,U-Apt_H01-03_R1
+5,SourcePlate7[7],B7,3750.0,3.75,48,Design extension,U-Apt_H01-04_R1
+5,SourcePlate7[7],B9,3750.0,3.75,48,Design extension,U-Apt_H01-05_R1
+5,SourcePlate7[7],B11,3750.0,3.75,48,Design extension,U-Apt_H01-06_R1
+5,SourcePlate7[7],C3,3750.0,3.75,48,Design extension,U-Apt_H03-02_R1
+5,SourcePlate7[7],C5,3750.0,3.75,48,Design extension,U-Apt_H03-03_R1
+5,SourcePlate7[7],C7,3750.0,3.75,48,Design extension,U-Apt_H03-04_R1
+5,SourcePlate7[7],C9,3750.0,3.75,48,Design extension,U-Apt_H03-05_R1
+5,SourcePlate7[7],C11,3750.0,3.75,48,Design extension,U-Apt_H03-06_R1
+5,SourcePlate7[7],E3,3750.0,3.75,48,Design extension,U-Apt_H05-02_R1
+5,SourcePlate7[7],E5,3750.0,3.75,48,Design extension,U-Apt_H05-03_R1
+5,SourcePlate7[7],E7,3750.0,3.75,48,Design extension,U-Apt_H05-04_R1
+5,SourcePlate7[7],E9,3750.0,3.75,48,Design extension,U-Apt_H05-05_R1
+5,SourcePlate7[7],E11,3750.0,3.75,48,Design extension,U-Apt_H05-06_R1
+5,SourcePlate7[7],G3,3750.0,3.75,48,Design extension,U-Apt_H07-02_R1
+5,SourcePlate7[7],G5,3750.0,3.75,48,Design extension,U-Apt_H07-03_R1
+5,SourcePlate7[7],G7,3750.0,3.75,48,Design extension,U-Apt_H07-04_R1
+5,SourcePlate7[7],G9,3750.0,3.75,48,Design extension,U-Apt_H07-05_R1
+5,SourcePlate7[7],G11,3750.0,3.75,48,Design extension,U-Apt_H07-06_R1
+5,SourcePlate7[7],I3,3750.0,3.75,48,Design extension,U-Apt_H09-02_R1
+5,SourcePlate7[7],I5,3750.0,3.75,48,Design extension,U-Apt_H09-03_R1
+5,SourcePlate7[7],I7,3750.0,3.75,48,Design extension,U-Apt_H09-04_R1
+5,SourcePlate7[7],I9,3750.0,3.75,48,Design extension,U-Apt_H09-05_R1
+5,SourcePlate7[7],I11,3750.0,3.75,48,Design extension,U-Apt_H09-06_R1
+5,SourcePlate7[7],K3,3750.0,3.75,48,Design extension,U-Apt_H11-02_R1
+5,SourcePlate7[7],K5,3750.0,3.75,48,Design extension,U-Apt_H11-03_R1
+5,SourcePlate7[7],K7,3750.0,3.75,48,Design extension,U-Apt_H11-04_R1
+5,SourcePlate7[7],K9,3750.0,3.75,48,Design extension,U-Apt_H11-05_R1
+5,SourcePlate7[7],K11,3750.0,3.75,48,Design extension,U-Apt_H11-06_R1
+5,SourcePlate7[7],M3,3750.0,3.75,48,Design extension,U-Apt_H13-02_R1
+5,SourcePlate7[7],M5,3750.0,3.75,48,Design extension,U-Apt_H13-03_R1
+5,SourcePlate7[7],M7,3750.0,3.75,48,Design extension,U-Apt_H13-04_R1
+5,SourcePlate7[7],M9,3750.0,3.75,48,Design extension,U-Apt_H13-05_R1
+5,SourcePlate7[7],M11,3750.0,3.75,48,Design extension,U-Apt_H13-06_R1
+5,SourcePlate7[7],O3,3750.0,3.75,48,Design extension,U-Apt_H15-02_R1
+5,SourcePlate7[7],O5,3750.0,3.75,48,Design extension,U-Apt_H15-03_R1
+5,SourcePlate7[7],O7,3750.0,3.75,48,Design extension,U-Apt_H15-04_R1
+5,SourcePlate7[7],O9,3750.0,3.75,48,Design extension,U-Apt_H15-05_R1
+5,SourcePlate7[7],O11,3750.0,3.75,48,Design extension,U-Apt_H15-06_R1
+6,SourcePlate8[8],A10,3200.0,3.2,128,Barcode bit 6 (OFF; body staple),
+6,SourcePlate8[8],A12,3200.0,3.2,128,Barcode bit 3 (OFF; body staple),
+6,SourcePlate8[8],C16,3200.0,3.2,128,Barcode bit 2 (OFF; body staple),
+6,SourcePlate8[8],D15,3200.0,3.2,128,Barcode bit 8 (OFF; body staple),
+6,SourcePlate8[8],G10,3200.0,3.2,128,Barcode bit 6 (OFF; body staple),
+6,SourcePlate8[8],G12,3200.0,3.2,128,Barcode bit 3 (OFF; body staple),
+6,SourcePlate8[8],G19,3200.0,3.2,128,Barcode bit 5 (OFF; body staple),
+6,SourcePlate8[8],J08,3200.0,3.2,128,Barcode bit 7 (OFF; body staple),
+6,SourcePlate8[8],J10,3200.0,3.2,128,Barcode bit 4 (OFF; body staple),
+6,SourcePlate8[8],J12,3200.0,3.2,128,Barcode bit 1 (OFF; body staple),
+6,SourcePlate8[8],L08,3200.0,3.2,128,Barcode bit 7 (OFF; body staple),
+6,SourcePlate8[8],L10,3200.0,3.2,128,Barcode bit 4 (OFF; body staple),
+6,SourcePlate8[8],L12,3200.0,3.2,128,Barcode bit 1 (OFF; body staple),
+6,SourcePlate8[8],L15,3200.0,3.2,128,Barcode bit 5 (OFF; body staple),
+6,SourcePlate8[8],O09,3200.0,3.2,128,Barcode bit 8 (OFF; body staple),
+6,SourcePlate8[8],O13,3200.0,3.2,128,Barcode bit 2 (OFF; body staple),

@@ -1,0 +1,16 @@
+Run,Destination plate,Destination wells,Reagent,Source plate,Source well,Stock concentration (uM),Stock details,Required (uL),From common mix (uL),Add separately (uL)
+smile_v3,Destination[1],"A07, A08, A09",Scaffold,,,,DNA 400 nM; TE 0.1X; Mg 0 mM; Na 0 mM,0.625,0.625,0.0
+smile_v3,Destination[1],"A07, A08, A09",10X TE,,,,DNA 0 nM; TE 10X; Mg 0 mM; Na 0 mM,1.8437500000000002,1.8437500000000002,0.0
+smile_v3,Destination[1],"A07, A08, A09",Mg (100 mM),,,,DNA 0 nM; TE 0X; Mg 100 mM; Na 0 mM,6.0,6.0,0.0
+smile_v3,Destination[1],"A07, A08, A09",Na (100 mM),,,,DNA 0 nM; TE 0X; Mg 0 mM; Na 100 mM,2.5,2.5,0.0
+smile_v3,Destination[1],"A07, A08, A09",DI Water,,,,Water,7.53125,7.53125,0.0
+smile_v1,Destination[1],"A01, A02, A03",Scaffold,,,,DNA 400 nM; TE 0.1X; Mg 0 mM; Na 0 mM,0.625,0.625,0.0
+smile_v1,Destination[1],"A01, A02, A03",10X TE,,,,DNA 0 nM; TE 10X; Mg 0 mM; Na 0 mM,1.8437500000000002,1.8437500000000002,0.0
+smile_v1,Destination[1],"A01, A02, A03",Mg (100 mM),,,,DNA 0 nM; TE 0X; Mg 100 mM; Na 0 mM,6.0,6.0,0.0
+smile_v1,Destination[1],"A01, A02, A03",Na (100 mM),,,,DNA 0 nM; TE 0X; Mg 0 mM; Na 100 mM,2.5,2.5,0.0
+smile_v1,Destination[1],"A01, A02, A03",DI Water,,,,Water,7.53125,7.53125,0.0
+smile_v2,Destination[1],"A04, A05, A06",Scaffold,,,,DNA 400 nM; TE 0.1X; Mg 0 mM; Na 0 mM,0.625,0.625,0.0
+smile_v2,Destination[1],"A04, A05, A06",10X TE,,,,DNA 0 nM; TE 10X; Mg 0 mM; Na 0 mM,1.8437500000000002,1.8437500000000002,0.0
+smile_v2,Destination[1],"A04, A05, A06",Mg (100 mM),,,,DNA 0 nM; TE 0X; Mg 100 mM; Na 0 mM,6.0,6.0,0.0
+smile_v2,Destination[1],"A04, A05, A06",Na (100 mM),,,,DNA 0 nM; TE 0X; Mg 0 mM; Na 100 mM,2.5,2.5,0.0
+smile_v2,Destination[1],"A04, A05, A06",DI Water,,,,Water,7.53125,7.53125,0.0

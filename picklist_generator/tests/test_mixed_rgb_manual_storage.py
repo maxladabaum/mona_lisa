@@ -1,4 +1,5 @@
 import csv
+import json
 from copy import deepcopy
 from unittest.mock import Mock, patch
 from PIL import Image
@@ -45,6 +46,7 @@ def test_rgb_and_manual_runs_persist_and_export_together(tmp_path, monkeypatch):
             app._add_latest_to_storage()
             error.assert_not_called()
         assert len(app._storage_items())==4
+        assert len(app.storage_state['rgb_batches']) == 1
         assert app._storage_items()[:3]==rgb_items
         manual=app._storage_items()[-1]
         assert not rgb_wells.intersection(manual['destination_wells'])
@@ -59,7 +61,7 @@ def test_rgb_and_manual_runs_persist_and_export_together(tmp_path, monkeypatch):
         app._select_all_storage()
         output=tmp_path/'combined'
         output.mkdir()
-        with patch.object(app,'_shared_export_directory',return_value=output), \
+        with patch('picklist_app.choose_new_export_directory',return_value=output), \
              patch('picklist_app.messagebox.showinfo'), \
              patch('picklist_app.messagebox.showerror') as error:
             app._generate_combined_storage()
@@ -67,7 +69,13 @@ def test_rgb_and_manual_runs_persist_and_export_together(tmp_path, monkeypatch):
         with (output/'picklist_combined.csv').open() as handle:
             rows=list(csv.DictReader(handle))
         assert rows==[{k:str(r[k]) for k in picklist_app.PICKLIST_COLUMNS} for r in expected]
-        assert len(list(output.glob('mixing_recipe_*.csv')))==4
+        assert len(list(output.glob('mixing_recipes/mixing_recipe_*.csv')))==4
+        assert not list(output.glob('mixing_recipe_*.csv'))
+        manifest = json.loads((output / 'storage_manifest.json').read_text())
+        image_manifest = json.loads((output / manifest['rgb_batches'][0]['image_manifest']).read_text())
+        assert len(image_manifest['runs']) == 3
+        assert {r['id'] for r in image_manifest['runs']} == {r['id'] for r in rgb_items}
+        assert (output / 'alignment_templates/manifest.json').is_file()
         assert {r['Source Plate Name'] for r in rows}=={'SourcePlate1[1]','SourcePlate7[7]','SourcePlate8[8]'}
     finally:
         app.destroy()

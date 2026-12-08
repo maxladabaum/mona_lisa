@@ -21,7 +21,6 @@ from app_state import (
     destination_geometry,
     destination_wells,
     clear_plate,
-    create_run_output_directory,
     edit_destination_well,
     load_json,
     next_unused_wells,
@@ -61,7 +60,11 @@ from destination_plate_overview import DestinationPlateOverview
 from storage_rerandomize import rerandomize_storage
 from task_progress import run_with_progress
 from storage_manifest import export_storage_manifest
+from export_directory import choose_new_export_directory
+from storage_export import (choose_excluded_sources, prepare_storage_export,
+                            master_mix_tables, write_master_mix_export)
 from mirna_replacements import target_designs, anchor_position, replacement_positions
+from mk_fold_replacements import PLATE_NAME as MK_FOLD_PLATE, replacement_panels as mk_fold_panels
 from selection_report import write_replacement_selection_pdf, write_stored_runs_selection_pdf
 from template_generator import (
     EXTENSION_COLUMN_SPACING_NM,
@@ -119,7 +122,7 @@ COLS = ["{:02d}".format(i) for i in range(1, 13)]
 R1_SELECTION_COLORS = {"R1 R": "#ff0000", "R1 B": "#0000ff", "R1 G": "#00ff00"}
 PAINT_REPLACEMENT_TABS = {"PAINT P1", "PAINT R1", "LowConc PAINT R1"}
 ACTIVE_REPLACEMENT_TABS = PAINT_REPLACEMENT_TABS | {
-    "Yaritza Extensions", "Aptamers", "Soyeon MB", "miRNA", "MB",
+    "Yaritza Extensions", "Aptamers", "Soyeon MB", "miRNA", "MB", "MK_fold",
 }
 
 
@@ -506,7 +509,10 @@ class SetView:
             EXTENSION_COLUMN_SPACING_NM,
             EXTENSION_ROW_SPACING_NM,
         )
-        if self.title == "Aptamers":
+        if panel.get("coordinate_system") == "MK_fold reference wells":
+            orientation = "Reference-well positions · H00: top edge · columns {} · row pitch {:g} nm".format(
+                "12 → 1" if panel.get("mirror_columns") else "1 → 12", panel["spacing_y_nm"])
+        elif self.title == "Aptamers":
             orientation = "12 × 8 body grid plus outer edge sites: {}".format(pitch)
         elif panel.get("coordinate_system") == "R1 replacement wells":
             orientation = "Page {} · matched R1 replacement wells · columns 12 → 1".format(panel["page"][1:])
@@ -1143,6 +1149,7 @@ def panel_definitions() -> List[Tuple[str, str, str, List[Dict[str, object]]]]:
         ("Aptamers", "max_replace.csv", "SourcePlate4[4]", c_panels),
         ("Soyeon MB", "soyeon_MB_replace.csv", "SoyeonMB[1]", soyeon_mb_panels()),
         ("miRNA", "miRNA_replace.csv", "SourcePlate3[3]", mirna_panels()),
+        ("MK_fold", "MK_fold_replace.csv", MK_FOLD_PLATE, mk_fold_panels(SHEET_DIR)),
         (
             "MB",
             "max_replace_MB.csv",
@@ -1981,11 +1988,12 @@ class OrigamiTemplateView(ttk.Frame):
         columns = list(panel["columns"])
         self.rows_var.set(str(len(rows)))
         self.columns_var.set(str(len(columns)))
-        # The replacement-sheet lattice is physical and uniformly spans
-        # 121.1 x 35.7 nm including the extra 10 nm column 6–7 gap.
+        # Keep each panel's physical pitch, including the MK_fold edge lattice.
         self.column_gap_var.set(str(EXTENSION_EXTRA_COLUMN_GAP_NM) if len(columns) > 6 else "0.0")
-        self.spacing_x_var.set(str(EXTENSION_COLUMN_SPACING_NM))
-        self.spacing_y_var.set(str(EXTENSION_ROW_SPACING_NM))
+        spacing_x = panel.get("spacing_x_nm") or EXTENSION_COLUMN_SPACING_NM
+        spacing_y = panel.get("spacing_y_nm") or EXTENSION_ROW_SPACING_NM
+        self.spacing_x_var.set(str(spacing_x))
+        self.spacing_y_var.set(str(spacing_y))
         self.sigma_var.set("1.5")
         self.logical_schema = empty_logical_bit_schema(len(rows), len(columns))
         self.selected_group_id = None
@@ -1996,8 +2004,8 @@ class OrigamiTemplateView(ttk.Frame):
                 "" if len(selected_sites) == 1 else "s",
                 group,
                 panel["label"],
-                EXTENSION_COLUMN_SPACING_NM,
-                EXTENSION_ROW_SPACING_NM,
+                spacing_x,
+                spacing_y,
             )
         )
         # Panel selections arrive in displayed coordinates. Recover canonical
@@ -2348,6 +2356,43 @@ class StoragePasteDialog(simpledialog.Dialog):
             percentage = self.percentage_options[self.replacement_percentage.get()]
             self.result = (self.plate.get().strip(), int(self.size.get()), start, percentage,
                            self.name_prefix.get(), self.name_suffix.get())
+            return True
+        except ValueError as exc:
+            messagebox.showerror('Invalid destination', str(exc), parent=self)
+            return False
+
+
+class StorageReassignDialog(simpledialog.Dialog):
+    def __init__(self, parent, plate, size):
+        self.initial_plate, self.initial_size = plate, size
+        super().__init__(parent, 'Reassign stored destinations')
+
+    def body(self, master):
+        self.plate = tk.StringVar(value=self.initial_plate)
+        self.size = tk.StringVar(value=str(self.initial_size))
+        self.start = tk.StringVar(value='A01')
+        first = None
+        for row, (label, variable) in enumerate((('First destination plate', self.plate),
+                                                ('Wells per plate', self.size), ('Starting well', self.start))):
+            ttk.Label(master, text=label).grid(row=row, column=0, sticky='w', padx=5, pady=5)
+            field = (ttk.Combobox(master, textvariable=variable, values=('96', '384'), state='readonly', width=8)
+                     if variable is self.size else ttk.Entry(master, textvariable=variable, width=28))
+            field.grid(row=row, column=1, sticky='w', padx=5, pady=5)
+            first = first or field
+        ttk.Label(master, text='Runs move in Storage order, skipping occupied wells. Additional plates are numbered automatically.\n'
+                  '96-well plates fill down columns: A01–H01, then A02–H02, and so on.\n'
+                  'For example, Destination[1] continues onto Destination[2] and Destination[3].\n'
+                  'Barcodes, condition names, RGB positions, transfers, and recipe volumes are preserved.\n'
+                  'You will review the plate allocation before saving.', wraplength=460).grid(
+                      row=3, column=0, columnspan=2, sticky='w', padx=5, pady=10)
+        return first
+
+    def validate(self):
+        try:
+            if not self.plate.get().strip():
+                raise ValueError('Enter a destination plate name.')
+            start = automatic_destination_wells(1, (), self.start.get(), int(self.size.get()))[0]
+            self.result = self.plate.get().strip(), int(self.size.get()), start
             return True
         except ValueError as exc:
             messagebox.showerror('Invalid destination', str(exc), parent=self)
@@ -3193,6 +3238,9 @@ class PicklistApp(tk.Tk):
         self.all_plates_view.draw()
 
     def _destination_view_size(self, plate):
+        saved_size = self.plate_state.get('plates', {}).get(plate, {}).get('plate_size')
+        if saved_size in (96, 384):
+            return saved_size
         if plate == (self.destination_plate.get().strip() or 'Destination[1]'):
             return int(self.destination_plate_size.get())
         if plate in self._plate_view_sizes:
@@ -3330,7 +3378,7 @@ class PicklistApp(tk.Tk):
             return
         if not messagebox.askyesno('Delete destination plate',
                 "Delete '{}'?\n\nThis removes its map, labels, and recorded usage and releases its stored-run well reservations. "
-                "Stored runs, barcodes, and exported files are kept.\n\nSaving or storing a new synthesis to this plate name will add it back.".format(plate),
+                "Stored runs and exported files are kept. Codes remain used while their runs are in Storage.\n\nSaving or storing a new synthesis to this plate name will add it back.".format(plate),
                 icon='warning', parent=self):
             return
         updated = deepcopy(self.plate_state)
@@ -3347,6 +3395,8 @@ class PicklistApp(tk.Tk):
         self.plate_state = updated
         self._plate_view_sizes.pop(plate, None)
         self._inspected_plate = None
+        if hasattr(self, 'barcode_guard'):
+            self.barcode_guard.refresh()
         rgb = getattr(self, 'rgb_image_view', None)
         if rgb is not None and (rgb.destination_plate.get().strip() == plate or
                                any(run['destination_plate_name'] == plate for run in rgb.runs)):
@@ -3509,12 +3559,21 @@ class PicklistApp(tk.Tk):
             command=self._generate_combined_storage,
         ).pack(side="right")
 
+        self.storage_omit_sources = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            page, text="Omit source wells supplied in master mix (choose when generating)",
+            variable=self.storage_omit_sources,
+        ).pack(anchor="w", padx=12, pady=(0, 8))
+
         copy_actions = ttk.Frame(page, padding=(12, 0, 12, 8))
         copy_actions.pack(fill="x")
         self.storage_copy_button = ttk.Button(copy_actions, text="Copy selected", command=self._copy_selected_storage)
         self.storage_copy_button.pack(side="left")
         self.storage_paste_button = ttk.Button(copy_actions, text="Paste at new wells…", command=self._paste_storage, state="disabled")
         self.storage_paste_button.pack(side="left", padx=6)
+        self.storage_reassign_button = ttk.Button(copy_actions, text='Reassign destinations…',
+                                                  command=self._reassign_storage_destinations, state='disabled')
+        self.storage_reassign_button.pack(side='left', padx=6)
         self.storage_rerandomize_button = ttk.Button(copy_actions, text='Re-randomize barcodes…',
                                                      command=self._rerandomize_storage_barcodes, state='disabled')
         self.storage_rerandomize_button.pack(side='left', padx=6)
@@ -3583,6 +3642,8 @@ class PicklistApp(tk.Tk):
         return items
 
     def _refresh_storage_tree(self) -> None:
+        if hasattr(self, 'barcode_guard'):
+            self.barcode_guard.refresh()
         if not hasattr(self, "storage_tree"):
             return
         selected = set(self.storage_tree.selection())
@@ -3637,6 +3698,7 @@ class PicklistApp(tk.Tk):
             "{} stored run{} • {} selected".format(count, "" if count == 1 else "s", selected)
         )
         self.storage_copy_button.configure(state="normal" if selected else "disabled")
+        self.storage_reassign_button.configure(state='normal' if selected else 'disabled')
         self.storage_rerandomize_button.configure(state='normal' if selected and not getattr(self, '_rerandomizing_barcodes', False) else 'disabled')
         self.storage_paste_button.configure(state="normal" if self.storage_clipboard else "disabled")
         self._update_storage_preview()
@@ -3663,14 +3725,16 @@ class PicklistApp(tk.Tk):
             snapshots = deepcopy((self._storage_items(), registry, self.plate_state))
             items, plates, reservations = run_with_progress(self, 'Re-randomizing barcodes', len(selected),
                 lambda progress: rerandomize_storage(snapshots[0], ids, snapshots[1], snapshots[2], progress=progress))
+            storage = deepcopy(self.storage_state)
+            storage.update(items=items, updated_utc=datetime.now(timezone.utc).isoformat())
+            from storage_rgb_export import refresh_storage_image_metadata
+            refresh_storage_image_metadata(storage, ids)
             if not messagebox.askyesno('Re-randomize stored barcodes?',
                     'Replace the barcode designs for {} selected runs using the 256-code pool?\n\n'
-                    'Their old codes return to the pool; codes used by unselected runs and other active reservations stay protected. '
+                    'Their old codes return to the pool; codes used by unselected runs in Storage stay protected. '
                     'Saved picklists, recipes, and diagrams will be updated within the existing wells.\n\n'
                     'This changes the synthesis designs. Export new picklists afterward; previously exported files remain unchanged.'.format(len(selected)), parent=self):
                 return
-            storage = deepcopy(self.storage_state)
-            storage.update(items=items, updated_utc=datetime.now(timezone.utc).isoformat())
             backup = STORAGE_STATE_PATH.parent / 'rerandomize_backups' / (datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S') + '_' + uuid4().hex[:8])
             originals = [(STORAGE_STATE_PATH, self.storage_state), (PLATE_STATE_PATH, self.plate_state), (registry.path, registry.state)]
             def save_changes(progress):
@@ -3696,6 +3760,11 @@ class PicklistApp(tk.Tk):
                 previous.destroy()
             if self.last_run_id in {run.get('source_run_id') for run in selected}:
                 self._invalidate_preview()
+            rgb = self.rgb_image_view
+            if any(run.get('id') in ids for run in rgb.runs):
+                rgb._invalidate()
+                rgb.snapshot = {}
+                rgb.status.set('Barcodes changed in Storage. Export the updated image bundle from Storage; the previous prepared batch has been cleared.')
             self.barcode_guard.refresh()
             self._refresh_storage_tree()
             self.storage_status.set('Re-randomized {} runs. Export new picklists before synthesis. Backup: {}'.format(len(selected), backup))
@@ -3704,6 +3773,64 @@ class PicklistApp(tk.Tk):
         finally:
             self._rerandomizing_barcodes = False
             self.storage_rerandomize_button.configure(state='normal' if self.storage_tree.selection() else 'disabled')
+
+    def _reassign_storage_destinations(self):
+        selected = self._selected_storage_items()
+        if not selected:
+            return
+        dialog = StorageReassignDialog(self, selected[0]['destination_plate_name'],
+                                       selected[0].get('destination_plate_size', 384))
+        if dialog.result is None:
+            return
+        try:
+            from storage_reassign import reassign_storage
+            plate, size, start = dialog.result
+            ids = {run['id'] for run in selected}
+            registry = self.barcode_guard.registry
+            items, plates, reservations = reassign_storage(self._storage_items(), ids, registry,
+                                                           self.plate_state, plate, size, start)
+            moved = [run for run in items if run['id'] in ids]
+            groups = plate_run_groups(moved)
+            allocation = '\n'.join('{}: {} runs, {} wells'.format(name, len(runs),
+                                    sum(len(run['destination_wells']) for run in runs))
+                                   for name, runs in groups.items())
+            if not messagebox.askyesno('Save new destination assignments?',
+                    'Move {} stored runs onto {} × {}-well plates?\n\n{}\n\n'
+                    'Their barcode identities and recipes are preserved. Old well reservations are released. '
+                    'Export again from Storage afterward; previously exported files remain unchanged.'.format(
+                        len(moved), len(groups), size, allocation), parent=self):
+                return
+            storage = deepcopy(self.storage_state)
+            storage.update(items=items, updated_utc=datetime.now(timezone.utc).isoformat())
+            backup = STORAGE_STATE_PATH.parent / 'reassign_backups' / (datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S') + '_' + uuid4().hex[:8])
+            originals = [(STORAGE_STATE_PATH, self.storage_state), (PLATE_STATE_PATH, self.plate_state), (registry.path, registry.state)]
+            for path, value in originals:
+                save_json(backup / path.name, value)
+            try:
+                for path, value in ((registry.path, reservations), (PLATE_STATE_PATH, plates), (STORAGE_STATE_PATH, storage)):
+                    save_json(path, value)
+            except OSError:
+                for path, value in originals:
+                    save_json(path, value)
+                raise
+            self.storage_state, self.plate_state, registry.state = storage, plates, reservations
+            updated = {run['id']: run for run in moved}
+            self.storage_clipboard = [deepcopy(updated.get(run['id'], run)) for run in self.storage_clipboard]
+            previous = getattr(self, 'storage_results_window', None)
+            if previous is not None and previous.winfo_exists() and previous.run.get('id') in ids:
+                previous.destroy()
+            if self.last_run_id in {run.get('source_run_id') for run in selected}:
+                self._invalidate_preview()
+            rgb = self.rgb_image_view
+            if any(run.get('id') in ids for run in rgb.runs):
+                rgb._invalidate()
+                rgb.snapshot = {}
+                rgb.status.set('Destinations changed in Storage. Export the updated image bundle from Storage.')
+            self.barcode_guard.refresh()
+            self._refresh_storage_tree()
+            self.storage_status.set('Reassigned {} runs across {} plates. Export updated files from Storage. Backup: {}'.format(len(moved), len(groups), backup))
+        except (ValueError, OSError, KeyError) as exc:
+            messagebox.showerror('Cannot reassign destinations', str(exc), parent=self)
 
     def _paste_storage(self, _event=None):
         if not self.storage_clipboard:
@@ -3927,7 +4054,9 @@ class PicklistApp(tk.Tk):
             recipe_filename = Path(self.mix_path.get()).name or "mixing_recipe.csv"
             if picklist_filename == recipe_filename:
                 raise ValueError("Picklist and recipe filenames must be different.")
-            run_directory = create_run_output_directory(output_root)
+            run_directory = choose_new_export_directory(self, output_root)
+            if run_directory is None:
+                return
             picklist_output = run_directory / picklist_filename
             recipe_output = run_directory / recipe_filename
             write_csv(picklist_output, self.last_picklist, PICKLIST_COLUMNS)
@@ -3979,7 +4108,7 @@ class PicklistApp(tk.Tk):
             return
         if not messagebox.askyesno(
             "Remove stored runs",
-            "Remove {} selected run{} from storage? Generated CSV files will not be deleted.".format(
+            "Remove {} selected run{} from storage? Their barcode reservations will be released automatically. Generated CSV files will not be deleted.".format(
                 len(selected), "" if len(selected) == 1 else "s"
             ),
             icon="warning",
@@ -3987,11 +4116,17 @@ class PicklistApp(tk.Tk):
         ):
             return
         selected_ids = {str(item.get("id", "")) for item in selected}
-        self.storage_state["items"] = [
+        updated = deepcopy(self.storage_state)
+        updated["items"] = [
             item for item in self._storage_items() if str(item.get("id", "")) not in selected_ids
         ]
-        self.storage_state["updated_utc"] = datetime.now(timezone.utc).isoformat()
-        save_json(STORAGE_STATE_PATH, self.storage_state)
+        updated["updated_utc"] = datetime.now(timezone.utc).isoformat()
+        try:
+            save_json(STORAGE_STATE_PATH, updated)
+        except OSError as exc:
+            messagebox.showerror("Could not remove stored runs", str(exc), parent=self)
+            return
+        self.storage_state = updated
         self._refresh_storage_tree()
 
     def _generate_storage_selections_pdf(self) -> None:
@@ -4051,11 +4186,26 @@ class PicklistApp(tk.Tk):
             )
             return
         try:
+            excluded = set()
+            omit_option = getattr(self, 'storage_omit_sources', None)
+            if omit_option is not None and omit_option.get():
+                excluded = choose_excluded_sources(self, selected)
+                if excluded is None:
+                    return
+            selected = prepare_storage_export(selected, excluded)
             picklists = [item.get("picklist", []) for item in selected]
             recipes = [item.get("mixing_recipe", []) for item in selected]
             combined_picklist = combine_picklists(picklists)  # type: ignore[arg-type]
             separated_recipes = separate_mixing_recipes(recipes)  # type: ignore[arg-type]
-            run_directory = self._shared_export_directory()
+            master_mix = master_mix_tables(selected)
+            from storage_rgb_export import prepare_storage_image_batches, export_storage_image_batches
+            image_batches = prepare_storage_image_batches(selected, self.storage_state.get('rgb_batches'))
+            output_root = Path(self.output_root.get()).expanduser()
+            if not output_root.is_absolute():
+                output_root = APP_DIR / output_root
+            run_directory = choose_new_export_directory(self, output_root)
+            if run_directory is None:
+                return
             plate_exports = export_plate_picklists(run_directory, selected)
             save_json(run_directory / "destination_plates.json", {"destination_plates": plate_exports})
             recipe_files = []
@@ -4063,24 +4213,29 @@ class PicklistApp(tk.Tk):
                 run_name = str(item.get("run_name", "")).strip() or "run_{}".format(index)
                 safe_name = re.sub(r"[^A-Za-z0-9_-]+", "_", run_name).strip("_")[:80]
                 safe_name = safe_name or "run_{}".format(index)
-                recipe_output = run_directory / "mixing_recipe_{:02d}_{}.csv".format(
+                recipe_output = run_directory / "mixing_recipes" / "mixing_recipe_{:02d}_{}.csv".format(
                     index, safe_name
                 )
                 write_csv(recipe_output, recipe, ("Reagent", "Volume_uL"))
-                recipe_files.append(recipe_output.name)
-            export_storage_manifest(run_directory, selected, plate_exports, recipe_files)
+                recipe_files.append(recipe_output.relative_to(run_directory).as_posix())
+            write_master_mix_export(run_directory, master_mix)
+            rgb_exports = export_storage_image_batches(run_directory, image_batches, plate_exports,
+                                                       recipe_files, selected)
+            export_storage_manifest(run_directory, selected, plate_exports, recipe_files,
+                                    master_mix=master_mix['summary'], rgb_batches=rgb_exports)
             self.storage_status.set(
-                "Combined {} runs into {} transfers and {} separate recipes, with barcode manifest; files saved in {}".format(
+                "Combined {} runs into {} transfers and {} separate recipes, with master mix and barcode manifest; files saved in {}".format(
                     len(selected), len(combined_picklist), len(separated_recipes), run_directory.name
                 )
             )
             messagebox.showinfo(
                 "Combined files generated",
-                "Saved {} plate picklist(s), {} separate mixing recipe{}, storage_manifest.json, and barcode_run_map.csv in:\n{}".format(
+                "Saved {} plate picklist(s), {} separate mixing recipe{} in mixing_recipes/, master_mix_recipe.csv, master_mix_per_run.csv, master_mix_README.txt, storage_manifest.json, and barcode_run_map.csv in:\n{}{}".format(
                     len(plate_exports),
                     len(separated_recipes),
                     "" if len(separated_recipes) == 1 else "s",
                     run_directory,
+                    "\n\nAlso saved {} RGB image bundle(s), including image manifests, alignment templates, pixel assignments, and previews. See RGB_README.txt.".format(len(rgb_exports)) if rgb_exports else "",
                 ),
                 parent=self,
             )
