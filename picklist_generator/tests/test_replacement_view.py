@@ -168,7 +168,7 @@ class ReplacementViewTests(unittest.TestCase):
         self.assertFalse(replacement_canvas.winfo_exists())
         self.assertEqual(len(view._panel_cache), 1)
 
-    def test_percentages_and_colors_are_locked_per_selection(self):
+    def test_percentages_are_preserved_with_consistent_selection_color(self):
         view = self.view
         view.desired_concentration_nm.set("50")
         view.update_percentage_options(100)
@@ -180,7 +180,7 @@ class ReplacementViewTests(unittest.TestCase):
             view._on_square_toggled(name)
             canvas, ring, _, _ = view.circle_sites[name]
             colors.append(canvas.itemcget(ring, "fill"))
-        self.assertNotEqual(*colors)
+        self.assertEqual(colors, [view.selection_color, view.selection_color])
         view.replacement_percentage.set("100%")
         panels = PicklistApp._replacement_selection_panels(SimpleNamespace(set_views=[view]))
         self.assertEqual(panels[0]["site_fractions"], dict(zip(names, (0.25, 0.75))))

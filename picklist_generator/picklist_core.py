@@ -27,6 +27,12 @@ HINGE_TYPES = {
 }
 
 
+SOURCE_PLATE_ALIASES = {
+    "SourcePlate8[8]": "Book_Ref_20uM[8]",
+    "SourcePlate7[7]": "R1_PAINT_20uM[7]",
+}
+
+
 @dataclass(frozen=True)
 class ReplacementSelection:
     csv_path: Path
@@ -39,6 +45,28 @@ class ReplacementSelection:
     site_concentrations_nm: Optional[Dict[str, float]] = None
     replacement_tab: str = ""
     panel_names: Optional[Dict[str, str]] = None
+
+
+@dataclass(frozen=True)
+class HingeMixtureSelection:
+    """An equimolar pool supplying all 18 flexible hinge staples."""
+
+    plate_name: str
+    well: str
+    total_concentration_nm: float = 100000.0
+
+    @property
+    def concentration_nm(self):
+        if not math.isfinite(self.total_concentration_nm) or self.total_concentration_nm <= 0:
+            raise ValueError("Hinge mixture total stock concentration must be finite and positive.")
+        return self.total_concentration_nm / 18
+
+
+def hinge_mixture_targets(base_rows):
+    targets = {row["Replacement Well"] for row in base_rows if row.get("Hinge Type")}
+    if len(targets) != 18:
+        raise ValueError("The hinge mixture requires a base sheet identifying all 18 hinge sites.")
+    return targets
 
 
 def desired_concentration_ratio(
@@ -268,6 +296,7 @@ def generate_picklist(
     minimum_transfer_nl: float = 25.0,
     transfer_increment_nl: float = 25.0,
     replacement_plan: Optional[Dict] = None,
+    hinge_mixture: Optional[HingeMixtureSelection] = None,
 ) -> List[Dict[str, object]]:
     """Apply replacements and build Echo-format transfer rows."""
     destinations = [_clean(well).upper() for well in destination_wells if _clean(well)]
@@ -281,7 +310,12 @@ def generate_picklist(
     validate_transfer_limits(minimum_transfer_nl, transfer_increment_nl)
     if not valid_transfer(transfer_volume_nl, minimum_transfer_nl, transfer_increment_nl):
         raise ValueError("Base transfer violates the minimum transfer or increment.")
-    base_rows, base_plate_name = parse_source1(Path(base_source_path), hinge_type)
+    # Either base hinge variant identifies the same logical sites. The ordered
+    # rigid variant is also available on the interleaved plate; all are omitted
+    # below when the external flexible pool supplies those sites.
+    base_rows, base_plate_name = parse_source1(
+        Path(base_source_path), "balanced_rigid" if hinge_mixture else hinge_type)
+    pooled_targets = hinge_mixture_targets(base_rows) if hinge_mixture else set()
     if replacement_plan is not None:
         replacement_plan.update(version=1, sites=[], base_transfer_volume_nl=transfer_volume_nl,
                                 transfers_per_source=transfers_per_source,
@@ -322,6 +356,8 @@ def generate_picklist(
             replacement_volume = round(replacement_volume / transfer_increment_nl) * transfer_increment_nl
             original_volume = round(original_volume / transfer_increment_nl) * transfer_increment_nl
             target = row["Replace Well"].upper()
+            if target in pooled_targets:
+                raise ValueError("Replacement {} conflicts with the flexible hinge mixture at {}.".format(row["Name"], target))
             if target in targets:
                 prior_path, prior_name = targets[target]
                 raise ValueError(
@@ -373,9 +409,35 @@ def generate_picklist(
              if row.get("Hinge Type") else "", row["Sequence"]),
          "Transfer Volume": retained_volumes.get(row.get("Replacement Well", row["Well"]).upper(), transfer_volume_nl)}
         for row in base_rows
-        if retained_volumes.get(row.get("Replacement Well", row["Well"]).upper(), transfer_volume_nl) > 0
+        if row.get("Replacement Well", row["Well"]).upper() not in pooled_targets
+        and retained_volumes.get(row.get("Replacement Well", row["Well"]).upper(), transfer_volume_nl) > 0
     ]
     active.extend(selected_replacements)
+    if hinge_mixture:
+        required_volume = transfer_volume_nl * base_concentration_nm / hinge_mixture.concentration_nm
+        if not math.isfinite(required_volume) or required_volume <= 0:
+            raise ValueError("Flexible hinge mixture requires a finite positive transfer volume.")
+        increments = max(required_volume, minimum_transfer_nl) / transfer_increment_nl
+        # Avoid adding a droplet for floating-point noise at an exact multiple.
+        count = round(increments) if math.isclose(increments, round(increments), rel_tol=0, abs_tol=1e-9) else math.ceil(increments)
+        volume = count * transfer_increment_nl
+        delivered_concentration = base_desired_concentration_nm * volume / required_volume
+        active.append({
+            "Well": hinge_mixture.well, "Source Plate Name": hinge_mixture.plate_name,
+            "Sequence": "", "Transfer Volume": volume,
+            "Sample Comments": "Tab: MK_fold | Hinge: Flexible mixture (18 staples) | "
+                "Total stock: {:g} uM | Per-staple stock: {:.9g} uM | Target: {:g} nM | Delivered: {:.9g} nM".format(
+                    hinge_mixture.total_concentration_nm / 1000,
+                    hinge_mixture.concentration_nm / 1000, base_desired_concentration_nm, delivered_concentration),
+        })
+        if replacement_plan is not None:
+            replacement_plan["hinge_mixture"] = dict(
+                plate_name=hinge_mixture.plate_name, well=hinge_mixture.well,
+                staple_count=18, total_concentration_nm=hinge_mixture.total_concentration_nm,
+                desired_concentration_nm=base_desired_concentration_nm,
+                delivered_concentration_nm=delivered_concentration,
+                required_volume_nl=required_volume,
+                transfer_volume_nl=volume, replaced_wells=sorted(pooled_targets))
 
     transfers: List[Dict[str, object]] = []
     for source in active:
@@ -595,7 +657,13 @@ def write_csv(path: Path, rows: Sequence[Dict[str, object]], columns: Sequence[s
     with path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(columns), extrasaction="ignore")
         writer.writeheader()
-        writer.writerows(rows)
+        # Apply current source labels when exporting older stored picklists too.
+        # Copy each row so historical runs and their metadata remain untouched.
+        writer.writerows(
+            dict(row, **{"Source Plate Name": SOURCE_PLATE_ALIASES.get(row["Source Plate Name"], row["Source Plate Name"])})
+            if "Source Plate Name" in row else row
+            for row in rows
+        )
 
 
 def valid_well_list(text: str, plate_size=384) -> List[str]:

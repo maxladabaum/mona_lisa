@@ -24,7 +24,7 @@ Existing configuration, destination usage, and stored runs are retained.
 ## Start the app
 
 Every newly prepared **RGB Image** run includes all eight PAINT P1 D-Biotin
-extensions from **LowConc base plate, SourcePlate8[8], P17–P24**, at the
+extensions from **LowConc base plate, Book_Ref_20uM[8], P17–P24**, at the
 independent **Biotin target (nM)** beside the book-base target. Load these wells at **20 µM** before executing new
 picklists. Existing unmodified staples remain in the inventory but are omitted
 from RGB transfers at those eight logical sites. RGB targets and barcodes are
@@ -35,13 +35,13 @@ picklists are unchanged: prepare a new batch to include these additions.
 
 **LowConc PAINT R1** uses the same `PAINT_R1_replace.csv` layout, sequences,
 and replacement targets as PAINT R1, with a separate source plate label
-`SourcePlate7[7]`. Its stock is **20 µM (20,000 nM)**. **R1 R, R1 G, and R1 B** also use
-this low-concentration plate (`SourcePlate7[7]`) and stock, including RGB Image
+`R1_PAINT_20uM[7]`. Its stock is **20 µM (20,000 nM)**. **R1 R, R1 G, and R1 B** also use
+this low-concentration plate (`R1_PAINT_20uM[7]`) and stock, including RGB Image
 batches. Other replacement tabs use **200 µM (200,000 nM)**.
 The **Base plate stock** selectors in **Run & Mixing Settings** and **RGB Image**
 are independent and each is remembered across launches. Choose **Base plate — 200 µM**
 (`book_base.csv`, `SourcePlate1[1]`) or **LowConc base plate — 20 µM**
-(`book_base_20uM.csv`, `SourcePlate8[8]`). The new plate definition preserves all
+(`book_base_20uM.csv`, `Book_Ref_20uM[8]`). The new plate definition preserves all
 base wells, sequences, replacement mappings, and hinge variants; its 20 µM value
 is nominal, not a measurement. Selection updates the source CSV and stock field
 in that workflow. RGB selection rebuilds RGB previews and invalidates prepared runs.
@@ -73,9 +73,9 @@ capacity, available pool volume, and the mixing recipe use the resulting
 physical volumes, including the extra liquid required by dilute stocks.
 
 Each replacement tab also has **Replacement % for new selections**. Choose a
-percentage, then select extension sites. Each site remembers that percentage and
-keeps its corresponding highlight opacity, so one design can contain multiple
-percentages. Changing the picker does not alter existing selections. To change a
+percentage, then select extension sites. Each site remembers that percentage, so
+one design can contain multiple percentages. Selected manual circles stay bright
+cyan at every percentage, including 0%. Changing the picker does not alter existing selections. To change a
 site, deselect it and select it again with the new percentage.
 
 Use **New selections (nM; blank = default)** beside the percentage control to
@@ -111,28 +111,69 @@ Each manual tab shows a read-only **Calculated base transfer** shared with
 **Run & Mixing Settings**, derived from the manual final volume and book-base target.
 RGB uses independent synthesis settings. Both workflows have separate minimum
 transfer and increment settings, defaulting to 25 nL. Manual tabs split each site's final target according to its retained
-percentage and account for the two stock concentrations. Color highlight opacity
-shows each site's replacement percentage; barcode sites stay fully on or off.
+percentage and account for the two stock concentrations. In the R1 R/G/B tabs,
+color highlight opacity shows each site's replacement percentage; barcode sites stay fully on or off.
 
-**MK_fold** loads `replacement_sheets/MK_fold_replace.csv`, imported from
-`replacement_sheets/myoungseok_folding.tsv`, into separate **Down** and **Up**
-maps within its replacement tab. All 12 replacements use **Overhang well** as
-the transfer source on `MK_fold[1]`. **Ref. Well** identifies the original-layout
-book-base staple to replace, not the replacement source. Reference wells C19
-and D20 resolve to the logical keys K08 and H14, so they also work with the
-interleaved base plate. Down positions match the D anchor map; Up positions
-match the corrected PAINT R1 map and display columns 12 → 1. The H00 top-edge
-sites (L08 and C19) sit half a body-row pitch above H01. The maps include
-half-pitch rows (2.55 nm) to preserve that geometry in selection reports and
-templates; unconfigured sites are unavailable.
+**MK_fold** provides a **Book type** selector (Book 1–5) alongside separate
+**Down** and **Up** panels. Book 1 is selected initially. Switching books
+preserves selected sites on both panels, replacement percentages, and per-site
+concentrations. The selected book applies to both panels.
 
-MK_fold uses the auxiliary defaults of **200 µM stock** and **50 nM desired
-concentration**; the TSV does not specify stock concentration. Names are
-prefixed `MK_fold_`; original names, polarity, and reference wells are retained
-in the CSV. Its sequence field preserves the supplied **Body Sequence** only;
-the TSV does not supply the full overhang sequence. Selection percentages,
-per-site concentrations, clash checks, and stored selection exports work as
-for the other replacement sets.
+`replacement_sheets/MK_fold_replace.csv` contains all 60 full handle sequences
+from `replacement_sheets/MK4-4_NewHandle.csv`. Books 1–5 use rows **A, C, E, G,
+and I**, respectively, on `MK_fold[1]`, at odd-numbered wells 01–23. The original
+`myoungseok_folding.tsv` supplies body/reference metadata; its legacy **Overhang
+well** addresses are not the transfer sources for this plate. Names include the
+book (for example, `MK_fold_Book2_1D1`), so picklists identify the chosen version.
+
+**Ref. Well** identifies the original-layout book-base staple to replace.
+Reference wells C19 and D20 resolve to logical keys K08 and H14, so they also
+work with the interleaved base plate. Down positions match the D anchor map;
+Up positions match the corrected PAINT R1 map and display columns 12 → 1.
+The H00 top-edge sites sit half a body-row pitch above H01. The maps use
+half-pitch rows (2.55 nm) to preserve that geometry in reports and templates.
+The selector shows 96 circles per panel: the usual body grid with the unused
+H01/01 placeholder replaced by the H00/01 handle at its physical position.
+MK_fold uses **20 µM stock** and **50 nM desired concentration**. Clash checks
+and stored selection exports work as for other replacement sets; selection
+reports identify the book.
+
+Both **Down** and **Up** diagrams include five rectangular edge choices at each
+of 18 positions: **Giv, Rec, Flip-Giv, Flip-Rec, polyT5**. On Down, L01–L09
+run down the left side and R09–R01 run down the right; Up mirrors the sides
+along with its body columns. Selections are shared between the two diagrams.
+Selecting another choice
+at the same position replaces the previous selection; click a selected box
+again to omit that extension. Edge selections and their percentages and
+concentrations persist when switching book types, independently of the handles.
+They are optional and initially unselected.
+
+`replacement_sheets/MK_edge_replace.csv` is imported from the supplied
+`MK4-5_Master-X_20uM.csv` grid and reference table. Its 90 choices use source
+rows A/C/E/G/I on the separate **MK4-5_Master-X** plate at **20 µM**; all five
+choices at a position share one replacement key. The source sheet supplies no
+DNA sequences, so sequence fields remain blank. Edge replacements participate
+in the usual clash checks, picklist generation, and selection reports.
+
+Select **Flexible hinge mixture (MK_fold O23, 18 staples)** in the
+**Replacements → Hinge type** dropdown to supply all
+18 flexible hinges from that well instead of the individual flexible or rigid
+hinges on the base plate. This option is shared across Book 1–5 and also works
+without selecting any folding handles. Clearing a replacement set leaves the
+hinge choice unchanged. Select another hinge type to stop using the mixture.
+The hinge choice and mixture stock concentration are remembered.
+
+The editable **Mixture total stock (µM)** beside the dropdown defaults to 100, using the sheet's total
+concentration and the confirmed 18-staple mixture (the sheet's `#13` label is
+outdated). The calculation assumes an equimolar mixture, so the default is
+100/18 µM per staple. Each hinge follows the book-base target concentration;
+the folding-handle target and replacement percentage do not change this pool.
+Mixture transfers round **up** to the next configured increment (25 nL by
+default), also meeting the minimum transfer. For example, 90 nL becomes 100 nL;
+exact multiples stay unchanged. Picklist comments record the resulting per-staple
+concentration, and mixing calculations use the rounded volume. The mixture
+is included in picklists, mixing calculations, selection reports, and stored
+runs. Replacements targeting any of its 18 hinge sites are reported as clashes.
 
 **miRNA** loads `replacement_sheets/miRNA_replace.csv` from the supplied Source [3]
 anchor sheet, using `Well` as the source well and normalized `Replace Well` as
@@ -145,7 +186,8 @@ Columns are displayed 12 through 1, matching the R1 panel. Names, sequences,
 and source wells remain intact. Toehold Lock and miR-21-DNA are excluded.
 
 In **Replacements**, choose **Hinge type**: **Flexible hinges (original
-wells)** (the default) or **Rigid center connectors (F19–H24)**. Each option includes 18 hinges and
+wells)** (the default), **Rigid center connectors (F19–H24)**, or
+**Flexible hinge mixture (MK_fold O23, 18 staples)**. Each option includes 18 hinges and
 excludes the other set. The choice is remembered and recorded with stored runs.
 The base CSV uses `Hinge Type` and `Original Well Position` to associate the
 alternatives with the same replacement sites, so replacements work with either
@@ -1590,14 +1632,14 @@ error SD **3 nm**, angle SD **3°**) and **Optimize replacement percentages**
 enabled. Regularization defaults to **0.05**, with saved custom strengths retained.
 
 In **Replacements → LowConc PAINT R1**, the **D-Biotin** panel selects the eight
-20 µM extensions on **SourcePlate8[8], P17–P24**. R1 selections still use
-SourcePlate7[7]. The panel uses the LowConc plate default and supports per-site
+20 µM extensions on **Book_Ref_20uM[8], P17–P24**. R1 selections still use
+R1_PAINT_20uM[7]. The panel uses the LowConc plate default and supports per-site
 concentration/percentage overrides. Selecting the same biotin replacement in
 PAINT P1 and LowConc is reported as a clash.
 
 The LowConc replacement-sheet path and source-plate label follow the active panel:
-**U-Apt R1** shows `PAINT_R1_replace.csv` / SourcePlate7[7]; **D-Biotin** shows
-`lowconc_D_biotin_additions.csv` / SourcePlate8[8]. The D-Biotin map is read-only
+**U-Apt R1** shows `PAINT_R1_replace.csv` / R1_PAINT_20uM[7]; **D-Biotin** shows
+`lowconc_D_biotin_additions.csv` / Book_Ref_20uM[8]. The D-Biotin map is read-only
 in this tab so the displayed source matches the inventory-backed selection.
 
 ## Shared barcode registry for RGB and manual runs

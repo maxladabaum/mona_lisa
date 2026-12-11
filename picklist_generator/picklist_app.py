@@ -35,11 +35,14 @@ from picklist_core import (
     HINGE_TYPES,
     PICKLIST_COLUMNS,
     ReplacementSelection,
+    HingeMixtureSelection,
+    hinge_mixture_targets,
     calculate_mixing_volumes,
     combine_picklists,
     generate_picklist,
     parse_vector,
     parse_source2,
+    parse_source1,
     replacement_names,
     replacement_fractions,
     desired_concentration_ratio,
@@ -64,7 +67,8 @@ from export_directory import choose_new_export_directory
 from storage_export import (choose_excluded_sources, prepare_storage_export,
                             master_mix_tables, write_master_mix_export)
 from mirna_replacements import target_designs, anchor_position, replacement_positions
-from mk_fold_replacements import PLATE_NAME as MK_FOLD_PLATE, replacement_panels as mk_fold_panels
+from mk_fold_replacements import BOOK_ROWS, PLATE_NAME as MK_FOLD_PLATE, replacement_panels as mk_fold_panels
+from mk_fold_replacements import EDGE_CHOICES, EDGE_FILENAME, EDGE_PLATE_NAME, edge_panel, edge_position, edge_report_panels
 from selection_report import write_replacement_selection_pdf, write_stored_runs_selection_pdf
 from template_generator import (
     EXTENSION_COLUMN_SPACING_NM,
@@ -124,17 +128,27 @@ PAINT_REPLACEMENT_TABS = {"PAINT P1", "PAINT R1", "LowConc PAINT R1"}
 ACTIVE_REPLACEMENT_TABS = PAINT_REPLACEMENT_TABS | {
     "Yaritza Extensions", "Aptamers", "Soyeon MB", "miRNA", "MB", "MK_fold",
 }
+MANUAL_HINGE_TYPES = dict(HINGE_TYPES, mk_fold_mixture="Flexible hinge mixture (MK_fold O23, 18 staples)")
 
 
 class ScrollFrame(ttk.Frame):
-    def __init__(self, parent: tk.Widget) -> None:
+    def __init__(self, parent: tk.Widget, horizontal=False) -> None:
         super().__init__(parent)
         self.canvas = tk.Canvas(self, highlightthickness=0)
         scrollbar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
         self.inner = ttk.Frame(self.canvas)
         window = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
         self.inner.bind("<Configure>", lambda _e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
-        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(window, width=e.width))
+        if horizontal:
+            xbar = ttk.Scrollbar(self, orient="horizontal", command=self.canvas.xview)
+            xbar.pack(side="bottom", fill="x")
+            self.canvas.configure(xscrollcommand=xbar.set)
+            def resize(_event):
+                self.canvas.itemconfigure(window, width=max(self.canvas.winfo_width(), self.inner.winfo_reqwidth()))
+            self.inner.bind("<Configure>", resize, add="+")
+            self.canvas.bind("<Configure>", resize)
+        else:
+            self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(window, width=e.width))
         self.canvas.configure(yscrollcommand=scrollbar.set)
         self.canvas.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
@@ -172,7 +186,7 @@ class SetView:
                 for row, column in sites:
                     self.encoded_sites[panel_sequence_name(panels[0], row, column)] = bit
         self.path_var = tk.StringVar(value=str(csv_path))
-        self.concentration_nm = 20000.0 if title == "LowConc PAINT R1" or title in R1_SELECTION_COLORS else 200000.0
+        self.concentration_nm = 20000.0 if title in {"LowConc PAINT R1", "MK_fold"} or title in R1_SELECTION_COLORS else 200000.0
         self.base_concentration_nm = 200000.0
         self.desired_concentration_nm = tk.StringVar(value="25" if title == "LowConc PAINT R1" or title in R1_SELECTION_COLORS else ("250" if title in PAINT_REPLACEMENT_TABS else "50"))
         self.base_desired_concentration_nm = 50.0
@@ -206,7 +220,7 @@ class SetView:
         self._panel_cache = {}
 
         if scrollable:
-            scroll = ScrollFrame(parent)
+            scroll = ScrollFrame(parent, horizontal=title == "MK_fold")
             scroll.pack(fill="both", expand=True)
             content = scroll.inner
         else:
@@ -225,7 +239,7 @@ class SetView:
         ttk.Label(toolbar, textvariable=self.source_plate_label).pack(side="left", padx=5)
         ttk.Button(toolbar, text="Clear set", command=self.clear).pack(side="left", padx=(8, 0))
         if title == "LowConc PAINT R1":
-            ttk.Label(content, text="D-Biotin: LowConc base plate SourcePlate8[8], wells P17–P24, stock 20 µM. "
+            ttk.Label(content, text="D-Biotin: LowConc base plate Book_Ref_20uM[8], wells P17–P24, stock 20 µM. "
                       "Uses the plate default or a per-site concentration override.").pack(anchor="w", padx=12)
         volume_bar = ttk.Frame(content)
         volume_bar.pack(fill="x", padx=12, pady=1)
@@ -266,6 +280,14 @@ class SetView:
                       "Color bits stay displayed when excluded from the run; encoded sites are locked.").pack(anchor="w", padx=12)
         panel_bar = ttk.Frame(content)
         panel_bar.pack(fill="x", padx=12, pady=(2, 1))
+        if title == "MK_fold":
+            self.book_var = tk.StringVar(value=str(self.panels[0]["book"]))
+            ttk.Label(panel_bar, text="Book type:").pack(side="left")
+            self.book_picker = ttk.Combobox(
+                panel_bar, textvariable=self.book_var, values=list(BOOK_ROWS),
+                state="readonly", width=10,
+            )
+            self.book_picker.pack(side="left", padx=(6, 12))
         ttk.Label(panel_bar, text="Left (01–06):" if title == "Aptamers" else "Panel:").pack(side="left")
         self.panel_var = tk.StringVar(value=str(self.panels[0]["label"]))
         self.panel_picker = ttk.Combobox(
@@ -290,11 +312,12 @@ class SetView:
             self.right_panel_picker.pack(side="left", padx=(6, 12))
             self.right_panel_picker.bind("<<ComboboxSelected>>", lambda _event: self._show_panel())
         if self.template_requested is not None:
-            ttk.Button(
+            self.template_button = ttk.Button(
                 panel_bar,
                 text="Left template" if title == "Aptamers" else "Make template from this panel",
                 command=self._request_template,
-            ).pack(side="right")
+            )
+            self.template_button.pack(side="right")
             if title == "Aptamers":
                 ttk.Button(panel_bar, text="Right template", command=lambda: self._request_template(
                     next(panel for panel in self.panels if panel["label"] == self.right_panel_var.get())
@@ -326,6 +349,7 @@ class SetView:
         self.panel_host.pack(side="left", anchor="n")
         if self.title == "Aptamers" or any(panel.get("spacing_x_nm") is not None for panel in self.panels):
             radius_bar = ttk.Frame(self.panel_area)
+            self.radius_bar = radius_bar
             radius_bar.pack(side="left", anchor="n", padx=(12, 0), pady=(24, 0))
             ttk.Label(radius_bar, text="Circle radius (nm)").pack(anchor="w")
             ttk.Spinbox(radius_bar, from_=0.1, to=50.0, increment=0.5,
@@ -333,11 +357,36 @@ class SetView:
             ttk.Label(radius_bar, textvariable=self.circle_radius_error,
                       foreground="#a40000", wraplength=160).pack(anchor="w")
         self.refresh()
+        if title == "MK_fold":
+            self.book_var.trace_add("write", self._book_changed)
         self.circle_radius_var.trace_add("write", self._circle_radius_changed)
         self.desired_concentration_nm.trace_add("write", self._concentration_changed)
         self.new_selection_concentration.trace_add("write", lambda *_args: self.update_percentage_options(self.transfer_volume_nl))
         self.base_transfer_volume.trace_add("write", lambda *_args: self.update_percentage_options(self.base_transfer_volume.get()))
         self.update_percentage_options(self.base_transfer_volume.get())
+
+    def _book_changed(self, *_args) -> None:
+        """Move both panels' choices and per-site settings to the selected book."""
+        panels = mk_fold_panels(SHEET_DIR, self.book_var.get())
+        renamed = {
+            name: new["sequence_names"][site]
+            for old, new in zip(self.panels, panels)
+            for site, name in old["sequence_names"].items()
+        }
+        renamed.update({name: name for name in self.variables if edge_position(name)})
+        selected = {renamed[name] for name in self.selected()}
+        fractions = {renamed[name]: value for name, value in self.site_fractions.items()}
+        concentrations = {renamed[name]: value for name, value in self.site_concentrations_nm.items()}
+        self.panels = panels
+        self.refresh()
+        self.site_fractions.update(fractions)
+        self.site_concentrations_nm.update(concentrations)
+        for name in selected:
+            self.variables[name].set(True)
+            self._paint_square(name)
+        self._update_selection_summary()
+        if self.selection_changed is not None:
+            self.selection_changed()
 
     def _apply_encoding(self) -> None:
         if self.title not in COLOR_BITS:
@@ -446,12 +495,15 @@ class SetView:
     def replacement_sources(self, names):
         """Route the LowConc D-Biotin panel to its physical 20 µM base plate."""
         biotin = [name for name in names if self.title == "LowConc PAINT R1" and name.startswith("D-Biotin_")]
-        primary = [name for name in names if name not in biotin]
+        edges = [name for name in names if self.title == "MK_fold" and edge_position(name)]
+        primary = [name for name in names if name not in biotin and name not in edges]
         sources = []
         if primary:
             sources.append((Path(self.path_var.get()), self.plate_name, self.concentration_nm, primary))
         if biotin:
-            sources.append((SHEET_DIR / "lowconc_D_biotin_additions.csv", "SourcePlate8[8]", 20000.0, biotin))
+            sources.append((SHEET_DIR / "lowconc_D_biotin_additions.csv", "Book_Ref_20uM[8]", 20000.0, biotin))
+        if edges:
+            sources.append((SHEET_DIR / EDGE_FILENAME, EDGE_PLATE_NAME, 20000.0, edges))
         return sources
 
     def refresh(self) -> None:
@@ -469,13 +521,18 @@ class SetView:
             self.available = replacement_names(Path(self.path_var.get()))
             if self.title == "LowConc PAINT R1":
                 self.available.update(replacement_names(SHEET_DIR / "lowconc_D_biotin_additions.csv"))
+            if self.title == "MK_fold":
+                self.available.update(replacement_names(SHEET_DIR / EDGE_FILENAME))
         except Exception as exc:
             self.available = set()
             for child in self.panel_host.winfo_children():
                 child.destroy()
             ttk.Label(self.panel_host, text="Cannot read sheet: {}".format(exc), foreground="#a40000").pack()
             return
-        for panel in self.panels:
+        selection_panels = list(self.panels)
+        if any(panel.get("edge_extensions") for panel in self.panels):
+            selection_panels.append(edge_panel())
+        for panel in selection_panels:
             active = panel.get("active")
             for row in panel["rows"]:
                 for column in panel["columns"]:
@@ -501,10 +558,13 @@ class SetView:
             child.pack_forget()
         panel = self._current_panel()
         biotin = self.title == "LowConc PAINT R1" and panel["label"] == "D-Biotin"
-        self.sheet_path_entry.configure(textvariable=self.biotin_sheet_path if biotin else self.path_var,
-                                        state="readonly" if biotin else "normal")
+        edges = panel.get("edge_extensions", False)
+        self.sheet_path_entry.configure(
+            textvariable=self.biotin_sheet_path if biotin else self.path_var,
+            state="readonly" if biotin else "normal")
         self.sheet_browse_button.configure(state="disabled" if biotin else "normal")
-        self.source_plate_label.set("SourcePlate8[8]" if biotin else self.plate_name)
+        self.source_plate_label.set((self.plate_name + " · Edges: " + EDGE_PLATE_NAME) if edges
+                                    else ("Book_Ref_20uM[8]" if biotin else self.plate_name))
         pitch = "{:.4g} nm columns; {:.4g} nm rows".format(
             EXTENSION_COLUMN_SPACING_NM,
             EXTENSION_ROW_SPACING_NM,
@@ -686,6 +746,35 @@ class SetView:
                 foreground="#666666",
             ).grid(row=header_row + len(rows) + 1, column=0, columnspan=len(columns) + 1, sticky="w", padx=5, pady=3)
 
+    def _draw_edge_extensions(self, canvas, panel, available, right_start, top, row_pitch):
+        """Draw shared edge choices beside the body, following its orientation."""
+        sides = ("R", "L") if panel.get("mirror_columns") else ("L", "R")
+        for side, start in zip(sides, (34, right_start)):
+            for ci, choice in enumerate(EDGE_CHOICES.values()):
+                canvas.create_text(start + ci * 56 + 26, 15, text=choice, fill="white", font=("TkDefaultFont", 8))
+                for ri in range(9):
+                    position = side + "{:02d}".format(ri + 1 if side == "L" else 9 - ri)
+                    name = choice + "-" + position
+                    x, y = start + ci * 56, top + ri * row_pitch
+                    if ci == 0:
+                        canvas.create_text(start - 19, y,
+                                           text=position, fill="#83c7f0", font=("TkDefaultFont", 10, "bold"))
+                    color = "#34c6d3" if name in available else "#62676b"
+                    tag = "edge_" + name
+                    ring = canvas.create_rectangle(x, y - 12, x + 52, y + 12, outline=color, tags=(tag,))
+                    dot = canvas.create_text(x + 26, y, text="Select" if name in available else "×",
+                                             fill=color, font=("TkDefaultFont", 8), tags=(tag,))
+                    canvas.create_text(x + 26, y, text="", font=("TkDefaultFont", 8, "bold"),
+                                       tags=(tag, "target_{}".format(ring)))
+                    self.circle_sites[name] = (canvas, ring, dot, color)
+                    self._paint_square(name)
+                    if name in available:
+                        def toggle(_event, item=name):
+                            self.variables[item].set(not self.variables[item].get())
+                            self._on_square_toggled(item)
+                            return "break"
+                        canvas.tag_bind(tag, "<Button-1>", toggle)
+
     def _build_physical_panel(self, frame, panel, available):
         # Use one scale for both axes; overlapping masks remain independently
         # selectable by choosing the nearest site center on a click.
@@ -693,12 +782,18 @@ class SetView:
         columns = panel_display_columns(panel)
         rows = list(panel["rows"])
         sites = panel_circle_centers(panel)
+        display_sites = panel.get("display_sites")
         extra_sites = panel.get("extra_sites", [])
         sites += extra_sites
-        left = 40.0 + radius * scale - min(0.0, min(x for _, x, _ in sites)) * scale
+        edge_margin = 320 if panel.get("edge_extensions") else 0
+        left = edge_margin + 40.0 + radius * scale - min(0.0, min(x for _, x, _ in sites)) * scale
         top = 30.0 + radius * scale - min(0.0, min(y for _, _, y in sites)) * scale
         width = left + max(x for _, x, _ in sites) * scale + radius * scale + 15
         height = top + max(y for _, _, y in sites) * scale + radius * scale + 15
+        right_start = width + 34
+        if edge_margin:
+            width += edge_margin
+            height = max(height, top + 16 * float(panel["spacing_y_nm"]) * scale + 27)
         canvas = tk.Canvas(frame, width=width, height=height,
                            background="#15191d", highlightthickness=0)
         canvas.pack(anchor="w", padx=5, pady=5)
@@ -706,7 +801,9 @@ class SetView:
             canvas.create_text(left + sites[ci][1] * scale, 15,
                                text=str(column), fill="white")
         for ri, row in enumerate(rows):
-            canvas.create_text(8, top + ri * float(panel["spacing_y_nm"]) * scale,
+            if display_sites is not None and not any((str(row), str(column)) in display_sites for column in columns):
+                continue
+            canvas.create_text(edge_margin + 8, top + ri * float(panel["spacing_y_nm"]) * scale,
                                text=str(row), fill="white", anchor="w")
         active = panel.get("active")
         colors = panel.get("colors", {})
@@ -715,6 +812,8 @@ class SetView:
             if index < len(rows) * len(columns):
                 ri, ci = divmod(index, len(columns))
                 position = (str(rows[ri]), str(columns[ci]))
+                if display_sites is not None and position not in display_sites:
+                    continue
                 configured = active is None or position in active
             else:
                 position = None
@@ -722,7 +821,7 @@ class SetView:
             selectable = configured and name in available
             x, y, r = left + x_nm * scale, top + y_nm * scale, radius * scale
             color = str(colors.get(position, "#34c6d3")) if selectable else "#62676b"
-            ring = canvas.create_oval(x-r, y-r, x+r, y+r, outline=color, width=1.5)
+            ring = canvas.create_oval(x-r, y-r, x+r, y+r, outline=color, width=1.5, tags=("site_ring",))
             canvas.create_oval(x-r-3, y-r-3, x+r+3, y+r+3, fill="", width=2.5,
                                state="hidden", tags=("barcode_outlines", "barcode_outline_{}".format(ring)))
             dot = canvas.create_oval(x-4, y-4, x+4, y+4, fill=color, outline="")
@@ -741,7 +840,12 @@ class SetView:
                 self.variables[name].set(not self.variables[name].get())
                 self._on_square_toggled(name)
         canvas.bind("<Button-1>", toggle)
+        if edge_margin:
+            self._draw_edge_extensions(canvas, panel, available, right_start, top,
+                                       2 * float(panel["spacing_y_nm"]) * scale)
         help_text = "Click near a site center to select it. Filled circles are selected; gray × sites are unavailable. Circles overlap at their physical spacing."
+        if edge_margin:
+            help_text += "\nEdge rectangles: choose one per position; click again to omit. Choices are shared between Up and Down."
         ttk.Label(frame, text=help_text,
                   wraplength=int(width) if extra_sites else 0).pack(anchor="w", padx=5)
 
@@ -765,7 +869,11 @@ class SetView:
         if circle is not None:
             canvas, ring, dot, color = circle
             selected = self.variables[name].get()
-            highlight = self._selected_highlight(name, canvas.cget("background"), self.selection_color)
+            # Manual selection must stay visible even at 0% replacement.
+            # Only the RGB channel tabs use brightness to encode a fraction.
+            highlight = self.selection_color
+            if self.title in R1_SELECTION_COLORS:
+                highlight = self._selected_highlight(name, canvas.cget("background"), highlight)
             color = self.CONFLICT_BG if selected and name in self.conflicts else (highlight if selected else color)
             canvas.itemconfigure(ring, outline=color, fill=highlight if selected else "",
                                  width=3 if selected else 1.5)
@@ -773,7 +881,8 @@ class SetView:
             canvas.itemconfigure("barcode_outline_{}".format(ring), state="normal" if role else "hidden",
                                  outline=barcode_color, dash=(4, 2) if role == 'fiducial' else ())
             canvas.itemconfigure("target_{}".format(ring), text=self._target_label(name) if selected else "",
-                                 fill="black" if selected and self.site_fractions.get(name, 1.0) >= 0.5 else "white")
+                                 fill="black" if selected and (self.title not in R1_SELECTION_COLORS
+                                     or self.site_fractions.get(name, 1.0) >= 0.5) else "white")
             return
         button = self.buttons.get(name)
         variable = self.variables.get(name)
@@ -814,6 +923,14 @@ class SetView:
             else:
                 self.site_concentrations_nm.pop(name, None)
             self.site_fractions[name] = self._fraction_options[self.replacement_percentage.get()]
+            position = edge_position(name) if self.title == "MK_fold" else None
+            if position:
+                for other in self.variables:
+                    if other != name and edge_position(other) == position:
+                        self.variables[other].set(False)
+                        self.site_fractions.pop(other, None)
+                        self.site_concentrations_nm.pop(other, None)
+                        self._paint_square(other)
         else:
             self.site_fractions.pop(name, None)
             self.site_concentrations_nm.pop(name, None)
@@ -1178,7 +1295,7 @@ def panel_definitions() -> List[Tuple[str, str, str, List[Dict[str, object]]]]:
         (
             "LowConc PAINT R1",
             "PAINT_R1_replace.csv",
-            "SourcePlate7[7]",
+            "R1_PAINT_20uM[7]",
             [dense_panel(
                 "U-Apt R1", colors=paint_r1_colors,
                 name_template="U-Apt_{row}-{column}_R1", mirror_columns=True,
@@ -2500,13 +2617,20 @@ class PicklistApp(tk.Tk):
         hinge_controls = ttk.Frame(replacement_content, padding=(12, 3))
         hinge_controls.pack(side="top", fill="x")
         self.hinge_type = tk.StringVar(
-            value=HINGE_TYPES.get(str(self.config.get("hinge_type", "original")), HINGE_TYPES["original"])
+            value=MANUAL_HINGE_TYPES.get(str(self.config.get("hinge_type", "original")), HINGE_TYPES["original"])
         )
         ttk.Label(hinge_controls, text="Hinge type").pack(side="left", padx=(0, 8))
-        ttk.Combobox(
+        self.hinge_picker = ttk.Combobox(
             hinge_controls, textvariable=self.hinge_type,
-            values=list(HINGE_TYPES.values()), state="readonly", width=38,
-        ).pack(side="left")
+            values=list(MANUAL_HINGE_TYPES.values()), state="readonly", width=48,
+        )
+        self.hinge_picker.pack(side="left")
+        self.hinge_mixture_stock_um = tk.StringVar(value=str(self.config.get("hinge_mixture_stock_um", "100")))
+        ttk.Label(hinge_controls, text="Mixture total stock (µM):").pack(side="left", padx=(12, 4))
+        self.hinge_mixture_stock_entry = ttk.Entry(
+            hinge_controls, textvariable=self.hinge_mixture_stock_um, width=8,
+            state="normal" if self._selected_hinge_type() == "mk_fold_mixture" else "disabled")
+        self.hinge_mixture_stock_entry.pack(side="left")
         self.base_plate_options = BASE_PLATES
         saved_base_plate = self.config.get("base_plate", next(iter(BASE_PLATES)))
         # The user's physical 20 µM base stock now uses the interleaved layout.
@@ -2514,7 +2638,8 @@ class PicklistApp(tk.Tk):
         if saved_base_plate == "LowConc base plate — 20 µM":
             saved_base_plate = "LowConc base plate — 20 µM (interleaved)"
         self.base_plate = tk.StringVar(value=saved_base_plate if saved_base_plate in BASE_PLATES else next(iter(BASE_PLATES)))
-        if BASE_PLATES[self.base_plate.get()][0] == "book_base_20uM_interleaved.csv":
+        if (BASE_PLATES[self.base_plate.get()][0] == "book_base_20uM_interleaved.csv"
+                and self._selected_hinge_type() != "mk_fold_mixture"):
             self.hinge_type.set(HINGE_TYPES["balanced_rigid"])
         self.transfer_volume = tk.StringVar(value=str(self.config.get("transfer_volume_nL", 25)))
         set_tabs = ttk.Notebook(replacement_content)
@@ -2729,12 +2854,25 @@ class PicklistApp(tk.Tk):
     ) -> List[Dict[str, object]]:
         """Describe selected positions across every replacement panel."""
         panels = []
+        mixture = getattr(self, "_selected_hinge_mixture", lambda: None)()
+        if mixture is not None and (selected_names is None or "MK_fold_flexible_hinge_mixture" in selected_names):
+            panels.append({
+                "group": "Hinges", "label": "Flexible hinge mixture — O23 (18 staples)",
+                "rows": ["O"], "columns": ["23"], "active": [("O", "23")],
+                "selected": [("O", "23")], "selected_names": ["MK_fold_flexible_hinge_mixture"],
+                "site_fractions": {"MK_fold_flexible_hinge_mixture": 1.0},
+                "site_concentrations_nm": {"MK_fold_flexible_hinge_mixture": float(self.manual_base_target.get())},
+                "total_stock_um": mixture.total_concentration_nm / 1000,
+            })
         for view in self.set_views:
             names_for_view = set(view.selected()) if selected_names is None else selected_names
             resolve_name = getattr(view, "resolved_name", lambda name: name)
             if not names_for_view:
                 continue
-            for panel in view.panels:
+            report_panels = list(view.panels)
+            if any(panel.get("edge_extensions") for panel in view.panels):
+                report_panels.extend(edge_report_panels())
+            for panel in report_panels:
                 rows = [str(value) for value in panel["rows"]]
                 columns = [str(value) for value in panel_display_columns(panel)]
                 configured = panel.get("active")
@@ -2759,7 +2897,7 @@ class PicklistApp(tk.Tk):
                 if selected:
                     panels.append(
                         {
-                            "group": view.title,
+                            "group": view.title + (" · " + panel["book"] if panel.get("book") else ""),
                             "x_shift": list(SHIFT_STATES).index(view.x_shift.get()) if view.title in COLOR_BITS else None,
                             "y_shift": list(SHIFT_STATES).index(view.y_shift.get()) if view.title in COLOR_BITS else None,
                             "label": str(panel["label"]),
@@ -2845,7 +2983,7 @@ class PicklistApp(tk.Tk):
                 return
         if not self.check_selections():
             return
-        if not any(view.selected() for view in self.set_views):
+        if not any(view.selected() for view in self.set_views) and self._selected_hinge_mixture() is None:
             self.compatibility_status.configure(text="No replacements selected", foreground="#a40000")
             self._set_clash_text("Select at least one replacement, then click Make Picklist.")
             return
@@ -2939,6 +3077,21 @@ class PicklistApp(tk.Tk):
 
             for view, names in conflicts_by_view.items():
                 view.mark_conflicts(names)
+
+            if self._selected_hinge_mixture() is not None:
+                base_rows, _ = parse_source1(Path(self.base_path.get()), "balanced_rigid")
+                pooled_targets = hinge_mixture_targets(base_rows)
+                overlaps = pooled_targets.intersection(targets)
+                if overlaps:
+                    for target in overlaps:
+                        for view, name in targets[target]:
+                            conflicts_by_view[view].add(name)
+                    for view, names in conflicts_by_view.items():
+                        view.mark_conflicts(names)
+                    self.compatibility_status.configure(text="Hinge mixture clash", foreground="#a40000")
+                    self._set_clash_text("The O23 flexible hinge mixture conflicts with replacements at: "
+                                         + ", ".join(sorted(overlaps)))
+                    return False
 
             if clashes:
                 lines = []
@@ -3078,7 +3231,7 @@ class PicklistApp(tk.Tk):
     def _base_plate_changed(self, *_args):
         filename, stock = BASE_PLATES[self.base_plate.get()]
         self.base_path.set(str(SHEET_DIR / filename))
-        if filename == "book_base_20uM_interleaved.csv":
+        if filename == "book_base_20uM_interleaved.csv" and self._selected_hinge_type() != "mk_fold_mixture":
             self.hinge_type.set(HINGE_TYPES["balanced_rigid"])
         parts = self.staple.get().split(",")
         self.staple.set(",".join([str(int(stock)), *(parts[1:] if len(parts) == 4 else ["1", "0", "0"])]))
@@ -3096,10 +3249,12 @@ class PicklistApp(tk.Tk):
             self.transfers_per_source,
             self.transfer_volume,
             self.max_volume,
-            self.hinge_type, self.staple, self.scaffold, self.te_10x, self.magnesium, self.sodium, self.desired,
+            self.hinge_type, self.hinge_mixture_stock_um, self.staple, self.scaffold, self.te_10x, self.magnesium, self.sodium, self.desired,
         )
         for variable in variables:
             variable.trace_add("write", lambda *_args: self._schedule_config_save())
+        for variable in (self.hinge_type, self.hinge_mixture_stock_um):
+            variable.trace_add("write", self._hinge_selection_changed)
 
     def _bind_preview_updates(self) -> None:
         variables = (
@@ -3143,6 +3298,7 @@ class PicklistApp(tk.Tk):
                 "destination_plate_size": int(self.destination_plate_size.get()),
                 "source_plate_type": self.source_plate_type.get().strip(),
                 "hinge_type": self._selected_hinge_type(),
+                "hinge_mixture_stock_um": self.hinge_mixture_stock_um.get(),
             }
         )
         for key, variable, converter in (
@@ -4260,7 +4416,23 @@ class PicklistApp(tk.Tk):
         return tree
 
     def _selected_hinge_type(self) -> str:
-        return next(key for key, label in HINGE_TYPES.items() if label == self.hinge_type.get())
+        return next(key for key, label in MANUAL_HINGE_TYPES.items() if label == self.hinge_type.get())
+
+    def _selected_hinge_mixture(self):
+        if self._selected_hinge_type() != "mk_fold_mixture":
+            return None
+        try:
+            stock = float(self.hinge_mixture_stock_um.get()) * 1000
+        except ValueError:
+            raise ValueError("Enter a numeric total stock concentration for the O23 hinge mixture.") from None
+        mixture = HingeMixtureSelection(MK_FOLD_PLATE, "O23", stock)
+        mixture.concentration_nm  # Validate before compatibility checks or exports.
+        return mixture
+
+    def _hinge_selection_changed(self, *_args):
+        self.hinge_mixture_stock_entry.configure(
+            state="normal" if self._selected_hinge_type() == "mk_fold_mixture" else "disabled")
+        self._selections_changed()
 
     def generate(self, tabs: ttk.Notebook, preview_page: ttk.Frame) -> None:
         try:
@@ -4304,7 +4476,10 @@ class PicklistApp(tk.Tk):
                                                     for name in source_names if name in view.site_concentrations_nm},
                         ))
                     design_names.extend(names)
-            if not selections:
+            hinge_mixture = self._selected_hinge_mixture()
+            if hinge_mixture:
+                design_names.append("MK_fold_flexible_hinge_mixture")
+            if not selections and hinge_mixture is None:
                 raise ValueError("Select at least one replacement.")
             transfer_volume = self._manual_base_transfer() if hasattr(self,"_manual_base_transfer") else float(self.transfer_volume.get())
             transfers_per_source = 1 if hasattr(self,"_manual_base_transfer") else int(self.transfers_per_source.get())
@@ -4321,6 +4496,7 @@ class PicklistApp(tk.Tk):
                 base_concentration_nm=staple[0],
                 base_desired_concentration_nm=desired[1],
                 replacement_plan=replacement_plan,
+                hinge_mixture=hinge_mixture,
                 **transfer_limits,
             )
             unique_sources = {(str(row["Source Plate Name"]), str(row["Source Well"])) for row in picklist}
@@ -4376,7 +4552,7 @@ class PicklistApp(tk.Tk):
             self._fill_tree(self.pick_tree, picklist[:500], PICKLIST_COLUMNS)
             self._fill_tree(self.mix_tree, mixing, ("Reagent", "Volume_uL"))
             self.summary.set("{} transfers • {} unique staples • {:.3f} µL available • {:.3f} µL requested".format(len(picklist), len(unique_sources), available_ul, requested_ul))
-            self.summary.set(self.summary.get() + " • " + HINGE_TYPES[self.last_hinge_type])
+            self.summary.set(self.summary.get() + " • " + MANUAL_HINGE_TYPES[self.last_hinge_type])
             self.status.set("Preview ready — choose Save picklist + recipe or Send to storage")
             tabs.select(preview_page)
         except Exception as exc:

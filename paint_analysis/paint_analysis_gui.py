@@ -11,6 +11,7 @@ import hashlib
 import os
 import queue
 import re
+import shutil
 import sys
 import threading
 import tempfile
@@ -1924,6 +1925,7 @@ def _development_cache_path(
 
 def _write_cached_dataframe(
     handle: h5py.File, name: str, frame: pd.DataFrame, *, chunk_bytes: int = 16 * 1024 * 1024,
+    check_space: Callable[[int], None] | None = None,
 ) -> None:
     # A full to_records() duplicates every column (several GB for large files).
     dtype = frame.iloc[:0].to_records(index=False).dtype
@@ -1933,7 +1935,18 @@ def _write_cached_dataframe(
     rows_per_chunk = max(1, chunk_bytes // max(1, dtype.itemsize))
     for start in range(0, len(frame), rows_per_chunk):
         stop = min(start + rows_per_chunk, len(frame))
+        if check_space is not None:
+            check_space((stop - start) * dtype.itemsize)
         dataset[start:stop] = frame.iloc[start:stop].to_records(index=False)
+
+
+def _check_development_cache_space(directory: Path, required_bytes: int) -> None:
+    # These optional, uncompressed caches must leave room for macOS swap.
+    reserve = 2 * 1024 ** 3
+    if shutil.disk_usage(directory).free < required_bytes + reserve:
+        raise OSError("Session cache skipped: insufficient disk space to write the cache and retain 2 GiB free.")
+    if sys.platform == "darwin" and shutil.disk_usage(Path.home()).free < reserve:
+        raise OSError("Session cache skipped: the startup disk needs at least 2 GiB free for swap.")
 
 
 def save_development_session_cache(
@@ -1949,6 +1962,12 @@ def save_development_session_cache(
         source_fingerprint = file_cache_fingerprint(loaded.path)
         cache_path = _development_cache_path(loaded.path, settings, cache_dir)
         cache_dir.mkdir(parents=True, exist_ok=True)
+        tables = {"raw_locs": loaded.locs, "corrected_locs": corrected_locs}
+        if drift is not None:
+            tables["drift"] = drift
+        required_bytes = sum(len(table) * table.iloc[:0].to_records(index=False).dtype.itemsize
+                             for table in tables.values())
+        _check_development_cache_space(cache_dir, required_bytes)
         temporary_path = cache_path.with_name(f".{cache_path.name}.{os.getpid()}.tmp")
         with h5py.File(temporary_path, "w") as handle:
             handle.attrs["cache_version"] = DEVELOPMENT_CACHE_VERSION
@@ -1961,10 +1980,9 @@ def save_development_session_cache(
                 handle.attrs["drift_metadata"] = json.dumps(
                     drift.attrs.get("drift_metadata") or build_drift_metadata(loaded, settings, correction_label, drift),
                     default=_cache_json_default, allow_nan=False)
-            _write_cached_dataframe(handle, "raw_locs", loaded.locs)
-            _write_cached_dataframe(handle, "corrected_locs", corrected_locs)
-            if drift is not None:
-                _write_cached_dataframe(handle, "drift", drift)
+            for name, table in tables.items():
+                _write_cached_dataframe(handle, name, table,
+                                        check_space=lambda size: _check_development_cache_space(cache_dir, size))
         os.chmod(temporary_path, 0o600)
         os.replace(temporary_path, cache_path)
         latest_path = cache_dir / LATEST_DEVELOPMENT_SESSION_FILE.name
@@ -1976,7 +1994,8 @@ def save_development_session_cache(
         os.chmod(latest_temporary, 0o600)
         os.replace(latest_temporary, latest_path)
         return cache_path
-    except Exception:
+    except Exception as exc:
+        record_diagnostic("session_cache_skipped", reason=str(exc))
         try:
             if "temporary_path" in locals() and temporary_path.exists():
                 temporary_path.unlink()
@@ -2677,32 +2696,59 @@ def apply_drift_file(
     locs: pd.DataFrame,
     info: list[dict[str, Any]],
     path: Path,
+    progress_callback: Any | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     frame_count = int(info[0]["Frames"])
     pixel_size_nm = float(info[0]["Pixelsize"])
     drift = read_drift_csv(path, frame_count, pixel_size_nm)
-    localization_frames = locs["frame"].to_numpy(dtype=np.int64, copy=False)
-    if localization_frames.size and int(localization_frames.max()) >= frame_count:
+    if len(locs) and locs["frame"].max() >= frame_count:
         raise ValueError("Localization frame numbers exceed the frame count in the loaded metadata.")
 
-    return apply_drift_trace(locs, drift), drift
+    return apply_drift_trace(locs, drift, progress_callback=progress_callback), drift
 
 
-def apply_drift_trace(locs: pd.DataFrame, drift: pd.DataFrame) -> pd.DataFrame:
-    """Apply a frame-indexed trace without modifying the original table."""
-    localization_frames = locs["frame"].to_numpy(dtype=np.int64, copy=False)
-    if localization_frames.size and (localization_frames.min() < 0 or localization_frames.max() >= len(drift)):
-        raise ValueError("The drift trace does not cover all localization frames.")
+def apply_drift_trace(
+    locs: pd.DataFrame, drift: pd.DataFrame, *, chunk_rows: int = 500_000,
+    progress_callback: Any | None = None,
+) -> pd.DataFrame:
+    """Return independent columns with only chunk-sized correction temporaries."""
+    if chunk_rows <= 0:
+        raise ValueError("Drift correction chunk size must be positive.")
     if not {"x", "y"}.issubset(drift) or not np.isfinite(drift.to_numpy()).all():
         raise ValueError("Drift estimation did not produce a finite x/y trace. Adjust the filters or segmentation.")
-    corrected = locs.copy()
-    x_dtype = corrected["x"].dtype if np.issubdtype(corrected["x"].dtype, np.floating) else float
-    y_dtype = corrected["y"].dtype if np.issubdtype(corrected["y"].dtype, np.floating) else float
-    corrected["x"] = corrected["x"].to_numpy(dtype=x_dtype) - drift["x"].to_numpy(dtype=x_dtype)[localization_frames]
-    corrected["y"] = corrected["y"].to_numpy(dtype=y_dtype) - drift["y"].to_numpy(dtype=y_dtype)[localization_frames]
-    if "z" in corrected.columns and "z" in drift.columns:
-        z_dtype = corrected["z"].dtype if np.issubdtype(corrected["z"].dtype, np.floating) else float
-        corrected["z"] = corrected["z"].to_numpy(dtype=z_dtype) - drift["z"].to_numpy(dtype=z_dtype)[localization_frames]
+    frames = locs["frame"].to_numpy(copy=False)
+    for start in range(0, len(locs), chunk_rows):
+        part = frames[start:start + chunk_rows]
+        if (not np.isfinite(part).all() or part.min() < 0 or part.max() >= len(drift)
+                or np.any(part != part.astype(np.int64))):
+            raise ValueError("The drift trace does not cover all localization frames.")
+
+    # DataFrame.copy() consolidates same-dtype blocks, temporarily holding several
+    # whole-table copies. Build owned columns directly and never gather a full
+    # localization-sized drift vector (100M int64 frame indices alone are 800 MB).
+    columns = {}
+    last_percent = -1
+    for column_number, name in enumerate(locs.columns):
+        source = locs[name].to_numpy(copy=False)
+        correct_axis = name in {"x", "y", "z"} and name in drift
+        dtype = source.dtype
+        if correct_axis and not np.issubdtype(dtype, np.floating):
+            dtype = np.dtype(float)
+        output = np.empty(len(locs), dtype=dtype)
+        offsets = drift[name].to_numpy(dtype=dtype) if correct_axis else None
+        for start in range(0, len(locs), chunk_rows):
+            stop = min(start + chunk_rows, len(locs))
+            output[start:stop] = source[start:stop]
+            if offsets is not None:
+                indices = frames[start:stop].astype(np.int64, copy=False)
+                np.subtract(output[start:stop], offsets[indices], out=output[start:stop])
+            percent = int(100 * (column_number + stop / len(locs)) / len(locs.columns))
+            if progress_callback is not None and percent != last_percent:
+                progress_callback(f"Applying drift trace: {percent}% complete.")
+                last_percent = percent
+        columns[name] = output
+    corrected = pd.DataFrame(columns, index=locs.index, columns=locs.columns, copy=False)
+    corrected.attrs = deepcopy(locs.attrs)
     return corrected
 
 
@@ -3044,7 +3090,7 @@ def apply_drift_correction(
             raise ValueError("Choose a drift correction CSV before applying file-based drift correction.")
         if progress_callback is not None:
             progress_callback(f"Loading and applying frame-by-frame drift from {drift_file_path.name}...")
-        corrected_locs, drift = apply_drift_file(locs, info, drift_file_path)
+        corrected_locs, drift = apply_drift_file(locs, info, drift_file_path, progress_callback)
         if progress_callback is not None:
             progress_callback("File-based drift correction: 100% complete.")
         return corrected_locs, drift, f"Drift file: {drift_file_path.name}"
@@ -5316,12 +5362,26 @@ class PaintAnalysisApp(tk.Tk):
             text="Load Classification Templates…",
             command=self._load_multiple_origami_custom_templates,
         ).grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 3))
-        ttk.Label(
-            acceptance_group,
-            textvariable=self.origami_custom_template_name,
+        template_summary = ttk.Frame(acceptance_group)
+        template_summary.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 4))
+        self.origami_classification_template_summary_label = ttk.Label(
+            template_summary,
             wraplength=245,
             foreground="#3d626f",
-        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, 4))
+        )
+        self.origami_classification_template_summary_label.grid(row=0, column=0, sticky="w")
+        self.origami_template_list_button = ttk.Button(
+            template_summary, text="View loaded templates…",
+            command=self._show_loaded_classification_templates,
+        )
+        self.origami_template_list_button.grid(row=1, column=0, sticky="w", pady=(3, 0))
+        # Keep the full name string for identification snapshots, but never
+        # render hundreds of wrapped names in the scrolling settings window.
+        # The trace also covers restores of older analysis archives.
+        self.origami_custom_template_name.trace_add(
+            "write", self._refresh_classification_template_summary,
+        )
+        self._refresh_classification_template_summary()
         point_limits = ttk.Frame(acceptance_group)
         point_limits.grid(row=2, column=0, columnspan=2, sticky="ew", pady=3)
         point_limits.columnconfigure(1, weight=1)
@@ -7386,12 +7446,12 @@ class PaintAnalysisApp(tk.Tk):
             self.origami_template_pixel_x_nm.set(width_nm / max(image.shape[1] - 1, 1))
             self.origami_template_pixel_y_nm.set(height_nm / max(image.shape[0] - 1, 1))
         display_name = custom_template_display_name(path, metadata)
+        self.origami_custom_templates = []
         self.origami_custom_template_name.set(
             f"{display_name} — {image.shape[1]} × {image.shape[0]} px; {calibration_note}; "
             f"{float(self.origami_template_pixel_x_nm.get()):.4g} × "
             f"{float(self.origami_template_pixel_y_nm.get()):.4g} nm/px"
         )
-        self.origami_custom_templates = []
         self.origami_multi_template_results = {}
         self.origami_multi_template_counts = {}
         self.origami_multi_template_overlay_results = {}
@@ -7412,6 +7472,51 @@ class PaintAnalysisApp(tk.Tk):
         self.origami_composite_window = CompositeWindow(
             self, origami_grid_points, alignment_template_overlay_points,
         )
+
+    def _refresh_classification_template_summary(self, *_args: Any) -> None:
+        templates = self.origami_custom_templates
+        if templates:
+            summary = f"{len(templates):,} calibrated classification templates loaded."
+        else:
+            summary = "No classification templates loaded."
+        self.origami_classification_template_summary_label.configure(text=summary)
+        self.origami_template_list_button.state(["!disabled"] if templates else ["disabled"])
+
+    def _show_loaded_classification_templates(self) -> None:
+        """Inspect all template names in a fixed-height, independently scrolled list."""
+        templates = self.origami_custom_templates
+        if not templates:
+            return
+        previous = self.__dict__.get("origami_template_list_window")
+        if previous is not None and previous.winfo_exists():
+            previous.destroy()
+        window = tk.Toplevel(self)
+        self.origami_template_list_window = window
+        window.title("Loaded classification templates")
+        window.geometry("760x420")
+        window.columnconfigure(0, weight=1)
+        window.rowconfigure(1, weight=1)
+        ttk.Label(window, text=f"{len(templates):,} loaded classification templates").grid(
+            row=0, column=0, sticky="w", padx=10, pady=8)
+        frame = ttk.Frame(window, padding=(10, 0, 10, 8))
+        frame.grid(row=1, column=0, sticky="nsew")
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(0, weight=1)
+        listing = ttk.Treeview(frame, columns=("name", "path"), show="headings", height=14)
+        listing.heading("name", text="Template")
+        listing.heading("path", text="File")
+        listing.column("name", width=240, stretch=False)
+        listing.column("path", width=600, stretch=False)
+        vertical = ttk.Scrollbar(frame, orient="vertical", command=listing.yview)
+        horizontal = ttk.Scrollbar(frame, orient="horizontal", command=listing.xview)
+        listing.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+        listing.grid(row=0, column=0, sticky="nsew")
+        vertical.grid(row=0, column=1, sticky="ns")
+        horizontal.grid(row=1, column=0, sticky="ew")
+        for template in templates:
+            listing.insert("", "end", values=(str(template["name"]), str(template.get("path", ""))))
+        ttk.Button(window, text="Close", command=window.destroy).grid(
+            row=2, column=0, sticky="e", padx=10, pady=(0, 8))
 
     def _load_multiple_origami_custom_templates(self) -> None:
         path_texts = filedialog.askopenfilenames(
@@ -7961,6 +8066,10 @@ class PaintAnalysisApp(tk.Tk):
         self.drift_canvas.draw_idle()
 
     def apply_correction(self, *, use_filtered: bool = False) -> None:
+        if (self.__dict__.get("active_worker_count", 0)
+                or self.__dict__.get("analysis_io_busy", False)):
+            self.status.set("Wait for the current operation to finish before applying drift correction.")
+            return
         if self.loaded is None:
             messagebox.showinfo("No file", "Load a localization CSV or Picasso HDF5 file first.")
             return
@@ -8535,6 +8644,10 @@ class PaintAnalysisApp(tk.Tk):
             fingerprint = origami_source_fingerprint(self.origami_source_points_nm)
             self.origami_source_candidate_fingerprint = fingerprint
         template_points = self._origami_candidate_template_points()
+        # Saved Step 1 poses ranked by clipped contrast must be recomputed when
+        # the user reruns detection, even if the source and controls are unchanged.
+        if template_points is not None:
+            fingerprint += ":template-density-v2"
         return (
             float(self.origami_pick_bin_nm.get()),
             float(self.origami_connect_distance_nm.get()),
@@ -12345,8 +12458,9 @@ class PaintAnalysisApp(tk.Tk):
                             self.drift_metadata = deepcopy(result_payload.get("drift_metadata"))
                             self.correction_label = result_payload["label"]
                             self._plot_drift()
-                            if result_payload.get("cache_path") is not None:
-                                self.development_session_cache_path = Path(result_payload["cache_path"])
+                            self.development_session_cache_path = (
+                                Path(result_payload["cache_path"]) if result_payload.get("cache_path") is not None else None
+                            )
                             cache_note = "Restored from development cache. " if result_payload.get("restored_from_cache") else ""
                             cached_map = result_payload.get("cached_map")
                             if cached_map is not None:

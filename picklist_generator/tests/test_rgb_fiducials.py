@@ -94,7 +94,7 @@ def test_ui_picklists_metadata_and_canvas_guard(tmp_path, monkeypatch):
             wells = {r['Name']:r['Well'] for r in rows}
             permanent_wells = {wells[site_name(*site)] for site in view.designs[0]['always_on_sites']}
             for run in view.runs:
-                transfers = {r['Source Well']:r['Transfer Volume'] for r in run['picklist'] if r['Source Plate Name']=='SourcePlate7[7]'}
+                transfers = {r['Source Well']:r['Transfer Volume'] for r in run['picklist'] if r['Source Plate Name']=='R1_PAINT_20uM[7]'}
                 assert all(transfers[well] == 25 for well in permanent_wells)
             assert view.snapshot['barcode_schema']['always_on_sites'] == schema()['always_on_sites']
             settings = ReportSettings(str(path),'Stretch',25,{c:1 for c in CHANNELS},10,.5,**view._concentration_options())

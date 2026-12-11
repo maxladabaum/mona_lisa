@@ -37,14 +37,14 @@ def test_reused_alignment_model_uses_current_transfer_grid(volume, stock):
     expected, _ = fresh.optimize(current, target)
     assert optimized == expected
 
-    sources = {c: (SHEETS / 'PAINT_R1_replace.csv', 'SourcePlate7[7]') for c in CHANNELS}
+    sources = {c: (SHEETS / 'PAINT_R1_replace.csv', 'R1_PAINT_20uM[7]') for c in CHANNELS}
     base = 'book_base_20uM.csv' if stock == 20000 else 'book_base.csv'
     runs = prepare_runs(optimized, SHEETS / base, sources, all_384_wells(), SETTINGS, MIXING)
     rows, _ = parse_source2(SHEETS / 'PAINT_R1_replace.csv')
     wells = {row['Name']: row['Well'].upper() for row in rows}
     for design, run in zip(optimized, runs):
         actual = {row['Source Well']: row['Transfer Volume'] for row in run['picklist']
-                  if row['Source Plate Name'] == 'SourcePlate7[7]'}
+                  if row['Source Plate Name'] == 'R1_PAINT_20uM[7]'}
         for site in design['image_sites']:
             fraction = site['replacement_fraction']
             assert site['replacement_nl'] == pytest.approx(design['full_replacement_nl'] * fraction)

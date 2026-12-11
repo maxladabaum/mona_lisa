@@ -116,38 +116,47 @@ class BarcodeRegistry:
     def reconcile_storage(self, records, *, save=True):
         """Make active reservations exactly match Storage, retaining released history."""
         wanted = {(record['experiment'], record['id']): deepcopy(record) for record in records}
-        before = deepcopy(self.state)
-        added, updated, released = [], [], []
+        updates, releases = [], []
         for existing in self.entries:
             key = (existing['experiment'], existing['id'])
             current = wanted.pop(key, None)
             if current is None:
                 if not existing.get('released'):
-                    existing['released'] = True
-                    released.append(dict(experiment=key[0], id=key[1]))
+                    releases.append(existing)
                 continue
             current['released'] = False
             # Legacy RGB records are reconstructed on demand; their generated
             # timestamp must not cause a write on every availability check.
             current['created_utc'] = existing.get('created_utc', current['created_utc'])
             if current != existing:
-                updated.append(deepcopy(existing))
-                existing.clear()
-                existing.update(current)
+                updates.append((existing, current))
+        changes = dict(added=len(wanted), updated=len(updates), released=len(releases))
+        if not any(changes.values()):
+            return changes
+
+        # Circle clicks check availability even when Storage is unchanged.
+        # Copy the potentially large history only when rollback may be needed.
+        before = deepcopy(self.state) if save else None
+        added, updated, released = [], [], []
+        for existing in releases:
+            existing['released'] = True
+            released.append(dict(experiment=existing['experiment'], id=existing['id']))
+        for existing, current in updates:
+            updated.append(deepcopy(existing))
+            existing.clear()
+            existing.update(current)
         for key, current in wanted.items():
             current['released'] = False
             self.entries.append(current)
             added.append(dict(experiment=key[0], id=key[1]))
-        changes = dict(added=len(added), updated=len(updated), released=len(released))
-        if any(changes.values()):
-            self.state['events'].append(dict(action='reconcile_storage', time=now(),
-                                             added=added, released=released, previous_records=updated))
-            if save:
-                try:
-                    self.save()
-                except OSError:
-                    self.state = before
-                    raise
+        self.state['events'].append(dict(action='reconcile_storage', time=now(),
+                                         added=added, released=released, previous_records=updated))
+        if save:
+            try:
+                self.save()
+            except OSError:
+                self.state = before
+                raise
         return changes
 
     def check(self, candidate, additional=()):

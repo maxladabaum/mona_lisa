@@ -35,7 +35,7 @@ def test_inspector_functions_follow_logical_replacements_and_physical_sources(ap
         assert {row['function'].split(' (')[0] for row in run['picklist']}=={'standard body','biotin','PAINT extension','body-PAINT competitor'}
         for row in run['picklist']:
             plate,well=row['Source Plate Name'],row['Source Well']
-            if plate=='SourcePlate8[8]' and well in {f'P{i}' for i in range(17,25)}:
+            if plate=='Book_Ref_20uM[8]' and well in {f'P{i}' for i in range(17,25)}:
                 assert row['function']=='biotin'
             elif plate==source.plate_name:
                 assert row['function'].startswith('PAINT extension (')

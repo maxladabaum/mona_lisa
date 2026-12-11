@@ -1,0 +1,2827 @@
+{
+  "barcode_bit_order": "Left to right: bit 1 through bit N; leading zeros are significant.",
+  "barcode_run_map": "barcode_run_map.csv",
+  "destination_plates": [
+    {
+      "destination_plate_name": "Destination[1]",
+      "destination_plate_size": 384,
+      "picklist": "picklist_combined.csv",
+      "run_names": [
+        "smile_v1",
+        "smile_v2",
+        "smile_v3"
+      ],
+      "total_transfer_volume_nl": 17850.0,
+      "total_transfer_volume_ul": 17.85,
+      "well_count": 3,
+      "well_volumes": [
+        {
+          "destination_well": "A01",
+          "transfer_count": 235,
+          "transfer_volume_nl": 5950.0,
+          "transfer_volume_ul": 5.95
+        },
+        {
+          "destination_well": "A02",
+          "transfer_count": 235,
+          "transfer_volume_nl": 5950.0,
+          "transfer_volume_ul": 5.95
+        },
+        {
+          "destination_well": "A03",
+          "transfer_count": 235,
+          "transfer_volume_nl": 5950.0,
+          "transfer_volume_ul": 5.95
+        }
+      ]
+    }
+  ],
+  "exported_utc": "2026-12-09T18:38:21.260198+00:00",
+  "format": "origami-storage-export-v1",
+  "master_mix": {
+    "common_mix_batch_125_percent_ul": 15.187499999999998,
+    "common_mix_batch_ul": 12.149999999999999,
+    "common_mix_optional_excess_percent": 25,
+    "common_mix_per_run_ul": 4.05,
+    "destination_well_count": 3,
+    "excess_percent": 0,
+    "instructions": "master_mix_README.txt",
+    "per_run": "master_mix_per_run.csv",
+    "recipe": "master_mix_recipe.csv",
+    "run_count": 3,
+    "staple_stock_concentration_um": 200,
+    "total_echo_aliquot_ul": 17.85,
+    "total_manual_additions_ul": 12.15
+  },
+  "runs": [
+    {
+      "barcode": null,
+      "barcode_record": null,
+      "barcode_status": "not saved",
+      "created_utc": "2026-12-09T18:34:29.613221+00:00",
+      "design_names": [
+        "MK_fold_Book1_1U1",
+        "MK_fold_Book1_2U2",
+        "MK_fold_Book1_1UH2",
+        "MK_fold_Book1_2UH2",
+        "MK_fold_Book1_1U5",
+        "MK_fold_Book1_2U6",
+        "U-Apt_H03-02_R1",
+        "U-Apt_H03-09_R1",
+        "U-Apt_H05-02_R1",
+        "U-Apt_H05-09_R1",
+        "U-Apt_H09-01_R1",
+        "U-Apt_H09-08_R1",
+        "U-Apt_H11-01_R1",
+        "U-Apt_H11-08_R1",
+        "U-Apt_H13-02_R1",
+        "U-Apt_H13-03_R1",
+        "U-Apt_H13-09_R1",
+        "D-Biotin_H01-01",
+        "D-Biotin_H01-05",
+        "D-Biotin_H15-01",
+        "D-Biotin_H15-05",
+        "MK_fold_flexible_hinge_mixture"
+      ],
+      "destination_plate_name": "Destination[1]",
+      "destination_plate_size": 384,
+      "destination_well_volumes": [
+        {
+          "destination_well": "A01",
+          "transfer_count": 235,
+          "transfer_volume_nl": 5950.0,
+          "transfer_volume_ul": 5.95
+        }
+      ],
+      "destination_wells": [
+        "A01"
+      ],
+      "id": "84a029ddb04347bb86b7ee67d166901b",
+      "mixing_recipe": "mixing_recipes/mixing_recipe_01_smile_v1.csv",
+      "picklist": "picklist_combined.csv",
+      "run_name": "smile_v1",
+      "selection_panels": [
+        {
+          "active": [
+            [
+              "O",
+              "23"
+            ]
+          ],
+          "columns": [
+            "23"
+          ],
+          "group": "Hinges",
+          "label": "Flexible hinge mixture \u2014 O23 (18 staples)",
+          "rows": [
+            "O"
+          ],
+          "selected": [
+            [
+              "O",
+              "23"
+            ]
+          ],
+          "selected_names": [
+            "MK_fold_flexible_hinge_mixture"
+          ],
+          "site_concentrations_nm": {
+            "MK_fold_flexible_hinge_mixture": 50.0
+          },
+          "site_fractions": {
+            "MK_fold_flexible_hinge_mixture": 1.0
+          },
+          "total_stock_um": 100.0
+        },
+        {
+          "active": [
+            [
+              "H00",
+              "01"
+            ],
+            [
+              "H01",
+              "12"
+            ],
+            [
+              "H07",
+              "06"
+            ],
+            [
+              "H09",
+              "07"
+            ],
+            [
+              "H13",
+              "01"
+            ],
+            [
+              "H15",
+              "12"
+            ]
+          ],
+          "columns": [
+            "12",
+            "11",
+            "10",
+            "09",
+            "08",
+            "07",
+            "06",
+            "05",
+            "04",
+            "03",
+            "02",
+            "01"
+          ],
+          "group": "MK_fold \u00b7 Book 1",
+          "label": "Up",
+          "mirror_columns": true,
+          "rows": [
+            "H00",
+            "H01",
+            "H02",
+            "H03",
+            "H04",
+            "H05",
+            "H06",
+            "H07",
+            "H08",
+            "H09",
+            "H10",
+            "H11",
+            "H12",
+            "H13",
+            "H14",
+            "H15"
+          ],
+          "selected": [
+            [
+              "H00",
+              "01"
+            ],
+            [
+              "H01",
+              "12"
+            ],
+            [
+              "H07",
+              "06"
+            ],
+            [
+              "H09",
+              "07"
+            ],
+            [
+              "H13",
+              "01"
+            ],
+            [
+              "H15",
+              "12"
+            ]
+          ],
+          "selected_names": [
+            "MK_fold_Book1_1U1",
+            "MK_fold_Book1_2U2",
+            "MK_fold_Book1_1UH2",
+            "MK_fold_Book1_2UH2",
+            "MK_fold_Book1_1U5",
+            "MK_fold_Book1_2U6"
+          ],
+          "site_concentrations_nm": {
+            "MK_fold_Book1_1U1": 50.0,
+            "MK_fold_Book1_1U5": 50.0,
+            "MK_fold_Book1_1UH2": 50.0,
+            "MK_fold_Book1_2U2": 50.0,
+            "MK_fold_Book1_2U6": 50.0,
+            "MK_fold_Book1_2UH2": 50.0
+          },
+          "site_fractions": {
+            "MK_fold_Book1_1U1": 1.0,
+            "MK_fold_Book1_1U5": 1.0,
+            "MK_fold_Book1_1UH2": 1.0,
+            "MK_fold_Book1_2U2": 1.0,
+            "MK_fold_Book1_2U6": 1.0,
+            "MK_fold_Book1_2UH2": 1.0
+          },
+          "spacing_x_nm": 9.9,
+          "spacing_y_nm": 2.55,
+          "x_shift": null,
+          "y_shift": null
+        },
+        {
+          "active": [
+            [
+              "H01",
+              "01"
+            ],
+            [
+              "H01",
+              "02"
+            ],
+            [
+              "H01",
+              "03"
+            ],
+            [
+              "H01",
+              "04"
+            ],
+            [
+              "H01",
+              "05"
+            ],
+            [
+              "H01",
+              "06"
+            ],
+            [
+              "H01",
+              "07"
+            ],
+            [
+              "H01",
+              "08"
+            ],
+            [
+              "H01",
+              "09"
+            ],
+            [
+              "H01",
+              "10"
+            ],
+            [
+              "H01",
+              "11"
+            ],
+            [
+              "H01",
+              "12"
+            ],
+            [
+              "H03",
+              "01"
+            ],
+            [
+              "H03",
+              "02"
+            ],
+            [
+              "H03",
+              "03"
+            ],
+            [
+              "H03",
+              "04"
+            ],
+            [
+              "H03",
+              "05"
+            ],
+            [
+              "H03",
+              "06"
+            ],
+            [
+              "H03",
+              "07"
+            ],
+            [
+              "H03",
+              "08"
+            ],
+            [
+              "H03",
+              "09"
+            ],
+            [
+              "H03",
+              "10"
+            ],
+            [
+              "H03",
+              "11"
+            ],
+            [
+              "H03",
+              "12"
+            ],
+            [
+              "H05",
+              "01"
+            ],
+            [
+              "H05",
+              "02"
+            ],
+            [
+              "H05",
+              "03"
+            ],
+            [
+              "H05",
+              "04"
+            ],
+            [
+              "H05",
+              "05"
+            ],
+            [
+              "H05",
+              "06"
+            ],
+            [
+              "H05",
+              "07"
+            ],
+            [
+              "H05",
+              "08"
+            ],
+            [
+              "H05",
+              "09"
+            ],
+            [
+              "H05",
+              "10"
+            ],
+            [
+              "H05",
+              "11"
+            ],
+            [
+              "H05",
+              "12"
+            ],
+            [
+              "H07",
+              "01"
+            ],
+            [
+              "H07",
+              "02"
+            ],
+            [
+              "H07",
+              "03"
+            ],
+            [
+              "H07",
+              "04"
+            ],
+            [
+              "H07",
+              "05"
+            ],
+            [
+              "H07",
+              "06"
+            ],
+            [
+              "H07",
+              "07"
+            ],
+            [
+              "H07",
+              "08"
+            ],
+            [
+              "H07",
+              "09"
+            ],
+            [
+              "H07",
+              "10"
+            ],
+            [
+              "H07",
+              "11"
+            ],
+            [
+              "H07",
+              "12"
+            ],
+            [
+              "H09",
+              "01"
+            ],
+            [
+              "H09",
+              "02"
+            ],
+            [
+              "H09",
+              "03"
+            ],
+            [
+              "H09",
+              "04"
+            ],
+            [
+              "H09",
+              "05"
+            ],
+            [
+              "H09",
+              "06"
+            ],
+            [
+              "H09",
+              "07"
+            ],
+            [
+              "H09",
+              "08"
+            ],
+            [
+              "H09",
+              "09"
+            ],
+            [
+              "H09",
+              "10"
+            ],
+            [
+              "H09",
+              "11"
+            ],
+            [
+              "H09",
+              "12"
+            ],
+            [
+              "H11",
+              "01"
+            ],
+            [
+              "H11",
+              "02"
+            ],
+            [
+              "H11",
+              "03"
+            ],
+            [
+              "H11",
+              "04"
+            ],
+            [
+              "H11",
+              "05"
+            ],
+            [
+              "H11",
+              "06"
+            ],
+            [
+              "H11",
+              "07"
+            ],
+            [
+              "H11",
+              "08"
+            ],
+            [
+              "H11",
+              "09"
+            ],
+            [
+              "H11",
+              "10"
+            ],
+            [
+              "H11",
+              "11"
+            ],
+            [
+              "H11",
+              "12"
+            ],
+            [
+              "H13",
+              "01"
+            ],
+            [
+              "H13",
+              "02"
+            ],
+            [
+              "H13",
+              "03"
+            ],
+            [
+              "H13",
+              "04"
+            ],
+            [
+              "H13",
+              "05"
+            ],
+            [
+              "H13",
+              "06"
+            ],
+            [
+              "H13",
+              "07"
+            ],
+            [
+              "H13",
+              "08"
+            ],
+            [
+              "H13",
+              "09"
+            ],
+            [
+              "H13",
+              "10"
+            ],
+            [
+              "H13",
+              "11"
+            ],
+            [
+              "H13",
+              "12"
+            ],
+            [
+              "H15",
+              "01"
+            ],
+            [
+              "H15",
+              "02"
+            ],
+            [
+              "H15",
+              "03"
+            ],
+            [
+              "H15",
+              "04"
+            ],
+            [
+              "H15",
+              "05"
+            ],
+            [
+              "H15",
+              "06"
+            ],
+            [
+              "H15",
+              "07"
+            ],
+            [
+              "H15",
+              "08"
+            ],
+            [
+              "H15",
+              "09"
+            ],
+            [
+              "H15",
+              "10"
+            ],
+            [
+              "H15",
+              "11"
+            ],
+            [
+              "H15",
+              "12"
+            ]
+          ],
+          "columns": [
+            "12",
+            "11",
+            "10",
+            "09",
+            "08",
+            "07",
+            "06",
+            "05",
+            "04",
+            "03",
+            "02",
+            "01"
+          ],
+          "group": "LowConc PAINT R1",
+          "label": "U-Apt R1",
+          "mirror_columns": true,
+          "rows": [
+            "H01",
+            "H03",
+            "H05",
+            "H07",
+            "H09",
+            "H11",
+            "H13",
+            "H15"
+          ],
+          "selected": [
+            [
+              "H03",
+              "09"
+            ],
+            [
+              "H03",
+              "02"
+            ],
+            [
+              "H05",
+              "09"
+            ],
+            [
+              "H05",
+              "02"
+            ],
+            [
+              "H09",
+              "08"
+            ],
+            [
+              "H09",
+              "01"
+            ],
+            [
+              "H11",
+              "08"
+            ],
+            [
+              "H11",
+              "01"
+            ],
+            [
+              "H13",
+              "09"
+            ],
+            [
+              "H13",
+              "03"
+            ],
+            [
+              "H13",
+              "02"
+            ]
+          ],
+          "selected_names": [
+            "U-Apt_H03-09_R1",
+            "U-Apt_H03-02_R1",
+            "U-Apt_H05-09_R1",
+            "U-Apt_H05-02_R1",
+            "U-Apt_H09-08_R1",
+            "U-Apt_H09-01_R1",
+            "U-Apt_H11-08_R1",
+            "U-Apt_H11-01_R1",
+            "U-Apt_H13-09_R1",
+            "U-Apt_H13-03_R1",
+            "U-Apt_H13-02_R1"
+          ],
+          "site_concentrations_nm": {
+            "U-Apt_H03-02_R1": 50.0,
+            "U-Apt_H03-09_R1": 50.0,
+            "U-Apt_H05-02_R1": 50.0,
+            "U-Apt_H05-09_R1": 50.0,
+            "U-Apt_H09-01_R1": 50.0,
+            "U-Apt_H09-08_R1": 50.0,
+            "U-Apt_H11-01_R1": 50.0,
+            "U-Apt_H11-08_R1": 50.0,
+            "U-Apt_H13-02_R1": 50.0,
+            "U-Apt_H13-03_R1": 50.0,
+            "U-Apt_H13-09_R1": 50.0
+          },
+          "site_fractions": {
+            "U-Apt_H03-02_R1": 1.0,
+            "U-Apt_H03-09_R1": 1.0,
+            "U-Apt_H05-02_R1": 1.0,
+            "U-Apt_H05-09_R1": 1.0,
+            "U-Apt_H09-01_R1": 1.0,
+            "U-Apt_H09-08_R1": 1.0,
+            "U-Apt_H11-01_R1": 1.0,
+            "U-Apt_H11-08_R1": 1.0,
+            "U-Apt_H13-02_R1": 1.0,
+            "U-Apt_H13-03_R1": 1.0,
+            "U-Apt_H13-09_R1": 1.0
+          },
+          "spacing_x_nm": 9.9,
+          "spacing_y_nm": 5.1,
+          "x_shift": null,
+          "y_shift": null
+        },
+        {
+          "active": [
+            [
+              "H01",
+              "01"
+            ],
+            [
+              "H01",
+              "05"
+            ],
+            [
+              "H01",
+              "08"
+            ],
+            [
+              "H01",
+              "12"
+            ],
+            [
+              "H15",
+              "01"
+            ],
+            [
+              "H15",
+              "05"
+            ],
+            [
+              "H15",
+              "08"
+            ],
+            [
+              "H15",
+              "12"
+            ]
+          ],
+          "columns": [
+            "01",
+            "02",
+            "03",
+            "04",
+            "05",
+            "06",
+            "07",
+            "08",
+            "09",
+            "10",
+            "11",
+            "12"
+          ],
+          "group": "LowConc PAINT R1",
+          "label": "D-Biotin",
+          "mirror_columns": false,
+          "rows": [
+            "H01",
+            "H03",
+            "H05",
+            "H07",
+            "H09",
+            "H11",
+            "H13",
+            "H15"
+          ],
+          "selected": [
+            [
+              "H01",
+              "01"
+            ],
+            [
+              "H01",
+              "05"
+            ],
+            [
+              "H15",
+              "01"
+            ],
+            [
+              "H15",
+              "05"
+            ]
+          ],
+          "selected_names": [
+            "D-Biotin_H01-01",
+            "D-Biotin_H01-05",
+            "D-Biotin_H15-01",
+            "D-Biotin_H15-05"
+          ],
+          "site_concentrations_nm": {
+            "D-Biotin_H01-01": 50.0,
+            "D-Biotin_H01-05": 50.0,
+            "D-Biotin_H15-01": 50.0,
+            "D-Biotin_H15-05": 50.0
+          },
+          "site_fractions": {
+            "D-Biotin_H01-01": 1.0,
+            "D-Biotin_H01-05": 1.0,
+            "D-Biotin_H15-01": 1.0,
+            "D-Biotin_H15-05": 1.0
+          },
+          "spacing_x_nm": 9.9,
+          "spacing_y_nm": 5.1,
+          "x_shift": null,
+          "y_shift": null
+        }
+      ],
+      "source_run_id": "b71fb0dad9cb489e860d134ddf920022",
+      "synthesis_settings": {
+        "base_transfer_volume_nl": 25.0,
+        "max_destination_volume_ul": 10.0,
+        "minimum_transfer_nl": 25.0,
+        "mixing": {
+          "desired": [
+            10.0,
+            50.0,
+            5.0,
+            1.0,
+            12.0,
+            5.0
+          ],
+          "magnesium": [
+            0.0,
+            0.0,
+            100.0,
+            0.0
+          ],
+          "scaffold": [
+            100.0,
+            1.0,
+            0.0,
+            0.0
+          ],
+          "sodium": [
+            0.0,
+            0.0,
+            0.0,
+            100.0
+          ],
+          "staple": [
+            20000.0,
+            1.0,
+            0.0,
+            0.0
+          ],
+          "te_10x": [
+            0.0,
+            10.0,
+            0.0,
+            0.0
+          ]
+        },
+        "transfer_increment_nl": 25.0,
+        "transfers_per_source": 1
+      },
+      "total_transfer_volume_nl": 5950.0,
+      "total_transfer_volume_ul": 5.95,
+      "transfer_count": 235
+    },
+    {
+      "barcode": null,
+      "barcode_record": null,
+      "barcode_status": "not saved",
+      "created_utc": "2026-12-09T18:36:31.570315+00:00",
+      "design_names": [
+        "MK_fold_Book1_1U1",
+        "MK_fold_Book1_2U2",
+        "MK_fold_Book1_1UH2",
+        "MK_fold_Book1_2UH2",
+        "MK_fold_Book1_1U5",
+        "MK_fold_Book1_2U6",
+        "U-Apt_H03-04_R1",
+        "U-Apt_H03-11_R1",
+        "U-Apt_H05-09_R1",
+        "U-Apt_H05-11_R1",
+        "U-Apt_H09-05_R1",
+        "U-Apt_H09-12_R1",
+        "U-Apt_H11-01_R1",
+        "U-Apt_H11-05_R1",
+        "U-Apt_H13-03_R1",
+        "U-Apt_H13-09_R1",
+        "U-Apt_H13-11_R1",
+        "D-Biotin_H01-01",
+        "D-Biotin_H01-05",
+        "D-Biotin_H15-01",
+        "D-Biotin_H15-05",
+        "MK_fold_flexible_hinge_mixture"
+      ],
+      "destination_plate_name": "Destination[1]",
+      "destination_plate_size": 384,
+      "destination_well_volumes": [
+        {
+          "destination_well": "A02",
+          "transfer_count": 235,
+          "transfer_volume_nl": 5950.0,
+          "transfer_volume_ul": 5.95
+        }
+      ],
+      "destination_wells": [
+        "A02"
+      ],
+      "id": "d3129236555a4d1ca2d141b8ce50787c",
+      "mixing_recipe": "mixing_recipes/mixing_recipe_02_smile_v2.csv",
+      "picklist": "picklist_combined.csv",
+      "run_name": "smile_v2",
+      "selection_panels": [
+        {
+          "active": [
+            [
+              "O",
+              "23"
+            ]
+          ],
+          "columns": [
+            "23"
+          ],
+          "group": "Hinges",
+          "label": "Flexible hinge mixture \u2014 O23 (18 staples)",
+          "rows": [
+            "O"
+          ],
+          "selected": [
+            [
+              "O",
+              "23"
+            ]
+          ],
+          "selected_names": [
+            "MK_fold_flexible_hinge_mixture"
+          ],
+          "site_concentrations_nm": {
+            "MK_fold_flexible_hinge_mixture": 50.0
+          },
+          "site_fractions": {
+            "MK_fold_flexible_hinge_mixture": 1.0
+          },
+          "total_stock_um": 100.0
+        },
+        {
+          "active": [
+            [
+              "H00",
+              "01"
+            ],
+            [
+              "H01",
+              "12"
+            ],
+            [
+              "H07",
+              "06"
+            ],
+            [
+              "H09",
+              "07"
+            ],
+            [
+              "H13",
+              "01"
+            ],
+            [
+              "H15",
+              "12"
+            ]
+          ],
+          "columns": [
+            "12",
+            "11",
+            "10",
+            "09",
+            "08",
+            "07",
+            "06",
+            "05",
+            "04",
+            "03",
+            "02",
+            "01"
+          ],
+          "group": "MK_fold \u00b7 Book 1",
+          "label": "Up",
+          "mirror_columns": true,
+          "rows": [
+            "H00",
+            "H01",
+            "H02",
+            "H03",
+            "H04",
+            "H05",
+            "H06",
+            "H07",
+            "H08",
+            "H09",
+            "H10",
+            "H11",
+            "H12",
+            "H13",
+            "H14",
+            "H15"
+          ],
+          "selected": [
+            [
+              "H00",
+              "01"
+            ],
+            [
+              "H01",
+              "12"
+            ],
+            [
+              "H07",
+              "06"
+            ],
+            [
+              "H09",
+              "07"
+            ],
+            [
+              "H13",
+              "01"
+            ],
+            [
+              "H15",
+              "12"
+            ]
+          ],
+          "selected_names": [
+            "MK_fold_Book1_1U1",
+            "MK_fold_Book1_2U2",
+            "MK_fold_Book1_1UH2",
+            "MK_fold_Book1_2UH2",
+            "MK_fold_Book1_1U5",
+            "MK_fold_Book1_2U6"
+          ],
+          "site_concentrations_nm": {
+            "MK_fold_Book1_1U1": 50.0,
+            "MK_fold_Book1_1U5": 50.0,
+            "MK_fold_Book1_1UH2": 50.0,
+            "MK_fold_Book1_2U2": 50.0,
+            "MK_fold_Book1_2U6": 50.0,
+            "MK_fold_Book1_2UH2": 50.0
+          },
+          "site_fractions": {
+            "MK_fold_Book1_1U1": 1.0,
+            "MK_fold_Book1_1U5": 1.0,
+            "MK_fold_Book1_1UH2": 1.0,
+            "MK_fold_Book1_2U2": 1.0,
+            "MK_fold_Book1_2U6": 1.0,
+            "MK_fold_Book1_2UH2": 1.0
+          },
+          "spacing_x_nm": 9.9,
+          "spacing_y_nm": 2.55,
+          "x_shift": null,
+          "y_shift": null
+        },
+        {
+          "active": [
+            [
+              "H01",
+              "01"
+            ],
+            [
+              "H01",
+              "02"
+            ],
+            [
+              "H01",
+              "03"
+            ],
+            [
+              "H01",
+              "04"
+            ],
+            [
+              "H01",
+              "05"
+            ],
+            [
+              "H01",
+              "06"
+            ],
+            [
+              "H01",
+              "07"
+            ],
+            [
+              "H01",
+              "08"
+            ],
+            [
+              "H01",
+              "09"
+            ],
+            [
+              "H01",
+              "10"
+            ],
+            [
+              "H01",
+              "11"
+            ],
+            [
+              "H01",
+              "12"
+            ],
+            [
+              "H03",
+              "01"
+            ],
+            [
+              "H03",
+              "02"
+            ],
+            [
+              "H03",
+              "03"
+            ],
+            [
+              "H03",
+              "04"
+            ],
+            [
+              "H03",
+              "05"
+            ],
+            [
+              "H03",
+              "06"
+            ],
+            [
+              "H03",
+              "07"
+            ],
+            [
+              "H03",
+              "08"
+            ],
+            [
+              "H03",
+              "09"
+            ],
+            [
+              "H03",
+              "10"
+            ],
+            [
+              "H03",
+              "11"
+            ],
+            [
+              "H03",
+              "12"
+            ],
+            [
+              "H05",
+              "01"
+            ],
+            [
+              "H05",
+              "02"
+            ],
+            [
+              "H05",
+              "03"
+            ],
+            [
+              "H05",
+              "04"
+            ],
+            [
+              "H05",
+              "05"
+            ],
+            [
+              "H05",
+              "06"
+            ],
+            [
+              "H05",
+              "07"
+            ],
+            [
+              "H05",
+              "08"
+            ],
+            [
+              "H05",
+              "09"
+            ],
+            [
+              "H05",
+              "10"
+            ],
+            [
+              "H05",
+              "11"
+            ],
+            [
+              "H05",
+              "12"
+            ],
+            [
+              "H07",
+              "01"
+            ],
+            [
+              "H07",
+              "02"
+            ],
+            [
+              "H07",
+              "03"
+            ],
+            [
+              "H07",
+              "04"
+            ],
+            [
+              "H07",
+              "05"
+            ],
+            [
+              "H07",
+              "06"
+            ],
+            [
+              "H07",
+              "07"
+            ],
+            [
+              "H07",
+              "08"
+            ],
+            [
+              "H07",
+              "09"
+            ],
+            [
+              "H07",
+              "10"
+            ],
+            [
+              "H07",
+              "11"
+            ],
+            [
+              "H07",
+              "12"
+            ],
+            [
+              "H09",
+              "01"
+            ],
+            [
+              "H09",
+              "02"
+            ],
+            [
+              "H09",
+              "03"
+            ],
+            [
+              "H09",
+              "04"
+            ],
+            [
+              "H09",
+              "05"
+            ],
+            [
+              "H09",
+              "06"
+            ],
+            [
+              "H09",
+              "07"
+            ],
+            [
+              "H09",
+              "08"
+            ],
+            [
+              "H09",
+              "09"
+            ],
+            [
+              "H09",
+              "10"
+            ],
+            [
+              "H09",
+              "11"
+            ],
+            [
+              "H09",
+              "12"
+            ],
+            [
+              "H11",
+              "01"
+            ],
+            [
+              "H11",
+              "02"
+            ],
+            [
+              "H11",
+              "03"
+            ],
+            [
+              "H11",
+              "04"
+            ],
+            [
+              "H11",
+              "05"
+            ],
+            [
+              "H11",
+              "06"
+            ],
+            [
+              "H11",
+              "07"
+            ],
+            [
+              "H11",
+              "08"
+            ],
+            [
+              "H11",
+              "09"
+            ],
+            [
+              "H11",
+              "10"
+            ],
+            [
+              "H11",
+              "11"
+            ],
+            [
+              "H11",
+              "12"
+            ],
+            [
+              "H13",
+              "01"
+            ],
+            [
+              "H13",
+              "02"
+            ],
+            [
+              "H13",
+              "03"
+            ],
+            [
+              "H13",
+              "04"
+            ],
+            [
+              "H13",
+              "05"
+            ],
+            [
+              "H13",
+              "06"
+            ],
+            [
+              "H13",
+              "07"
+            ],
+            [
+              "H13",
+              "08"
+            ],
+            [
+              "H13",
+              "09"
+            ],
+            [
+              "H13",
+              "10"
+            ],
+            [
+              "H13",
+              "11"
+            ],
+            [
+              "H13",
+              "12"
+            ],
+            [
+              "H15",
+              "01"
+            ],
+            [
+              "H15",
+              "02"
+            ],
+            [
+              "H15",
+              "03"
+            ],
+            [
+              "H15",
+              "04"
+            ],
+            [
+              "H15",
+              "05"
+            ],
+            [
+              "H15",
+              "06"
+            ],
+            [
+              "H15",
+              "07"
+            ],
+            [
+              "H15",
+              "08"
+            ],
+            [
+              "H15",
+              "09"
+            ],
+            [
+              "H15",
+              "10"
+            ],
+            [
+              "H15",
+              "11"
+            ],
+            [
+              "H15",
+              "12"
+            ]
+          ],
+          "columns": [
+            "12",
+            "11",
+            "10",
+            "09",
+            "08",
+            "07",
+            "06",
+            "05",
+            "04",
+            "03",
+            "02",
+            "01"
+          ],
+          "group": "LowConc PAINT R1",
+          "label": "U-Apt R1",
+          "mirror_columns": true,
+          "rows": [
+            "H01",
+            "H03",
+            "H05",
+            "H07",
+            "H09",
+            "H11",
+            "H13",
+            "H15"
+          ],
+          "selected": [
+            [
+              "H03",
+              "11"
+            ],
+            [
+              "H03",
+              "04"
+            ],
+            [
+              "H05",
+              "11"
+            ],
+            [
+              "H05",
+              "09"
+            ],
+            [
+              "H09",
+              "12"
+            ],
+            [
+              "H09",
+              "05"
+            ],
+            [
+              "H11",
+              "05"
+            ],
+            [
+              "H11",
+              "01"
+            ],
+            [
+              "H13",
+              "11"
+            ],
+            [
+              "H13",
+              "09"
+            ],
+            [
+              "H13",
+              "03"
+            ]
+          ],
+          "selected_names": [
+            "U-Apt_H03-11_R1",
+            "U-Apt_H03-04_R1",
+            "U-Apt_H05-11_R1",
+            "U-Apt_H05-09_R1",
+            "U-Apt_H09-12_R1",
+            "U-Apt_H09-05_R1",
+            "U-Apt_H11-05_R1",
+            "U-Apt_H11-01_R1",
+            "U-Apt_H13-11_R1",
+            "U-Apt_H13-09_R1",
+            "U-Apt_H13-03_R1"
+          ],
+          "site_concentrations_nm": {
+            "U-Apt_H03-04_R1": 50.0,
+            "U-Apt_H03-11_R1": 50.0,
+            "U-Apt_H05-09_R1": 50.0,
+            "U-Apt_H05-11_R1": 50.0,
+            "U-Apt_H09-05_R1": 50.0,
+            "U-Apt_H09-12_R1": 50.0,
+            "U-Apt_H11-01_R1": 50.0,
+            "U-Apt_H11-05_R1": 50.0,
+            "U-Apt_H13-03_R1": 50.0,
+            "U-Apt_H13-09_R1": 50.0,
+            "U-Apt_H13-11_R1": 50.0
+          },
+          "site_fractions": {
+            "U-Apt_H03-04_R1": 1.0,
+            "U-Apt_H03-11_R1": 1.0,
+            "U-Apt_H05-09_R1": 1.0,
+            "U-Apt_H05-11_R1": 1.0,
+            "U-Apt_H09-05_R1": 1.0,
+            "U-Apt_H09-12_R1": 1.0,
+            "U-Apt_H11-01_R1": 1.0,
+            "U-Apt_H11-05_R1": 1.0,
+            "U-Apt_H13-03_R1": 1.0,
+            "U-Apt_H13-09_R1": 1.0,
+            "U-Apt_H13-11_R1": 1.0
+          },
+          "spacing_x_nm": 9.9,
+          "spacing_y_nm": 5.1,
+          "x_shift": null,
+          "y_shift": null
+        },
+        {
+          "active": [
+            [
+              "H01",
+              "01"
+            ],
+            [
+              "H01",
+              "05"
+            ],
+            [
+              "H01",
+              "08"
+            ],
+            [
+              "H01",
+              "12"
+            ],
+            [
+              "H15",
+              "01"
+            ],
+            [
+              "H15",
+              "05"
+            ],
+            [
+              "H15",
+              "08"
+            ],
+            [
+              "H15",
+              "12"
+            ]
+          ],
+          "columns": [
+            "01",
+            "02",
+            "03",
+            "04",
+            "05",
+            "06",
+            "07",
+            "08",
+            "09",
+            "10",
+            "11",
+            "12"
+          ],
+          "group": "LowConc PAINT R1",
+          "label": "D-Biotin",
+          "mirror_columns": false,
+          "rows": [
+            "H01",
+            "H03",
+            "H05",
+            "H07",
+            "H09",
+            "H11",
+            "H13",
+            "H15"
+          ],
+          "selected": [
+            [
+              "H01",
+              "01"
+            ],
+            [
+              "H01",
+              "05"
+            ],
+            [
+              "H15",
+              "01"
+            ],
+            [
+              "H15",
+              "05"
+            ]
+          ],
+          "selected_names": [
+            "D-Biotin_H01-01",
+            "D-Biotin_H01-05",
+            "D-Biotin_H15-01",
+            "D-Biotin_H15-05"
+          ],
+          "site_concentrations_nm": {
+            "D-Biotin_H01-01": 50.0,
+            "D-Biotin_H01-05": 50.0,
+            "D-Biotin_H15-01": 50.0,
+            "D-Biotin_H15-05": 50.0
+          },
+          "site_fractions": {
+            "D-Biotin_H01-01": 1.0,
+            "D-Biotin_H01-05": 1.0,
+            "D-Biotin_H15-01": 1.0,
+            "D-Biotin_H15-05": 1.0
+          },
+          "spacing_x_nm": 9.9,
+          "spacing_y_nm": 5.1,
+          "x_shift": null,
+          "y_shift": null
+        }
+      ],
+      "source_run_id": "2f52ae736fb64e2dbc8771f466d4d6eb",
+      "synthesis_settings": {
+        "base_transfer_volume_nl": 25.0,
+        "max_destination_volume_ul": 10.0,
+        "minimum_transfer_nl": 25.0,
+        "mixing": {
+          "desired": [
+            10.0,
+            50.0,
+            5.0,
+            1.0,
+            12.0,
+            5.0
+          ],
+          "magnesium": [
+            0.0,
+            0.0,
+            100.0,
+            0.0
+          ],
+          "scaffold": [
+            100.0,
+            1.0,
+            0.0,
+            0.0
+          ],
+          "sodium": [
+            0.0,
+            0.0,
+            0.0,
+            100.0
+          ],
+          "staple": [
+            20000.0,
+            1.0,
+            0.0,
+            0.0
+          ],
+          "te_10x": [
+            0.0,
+            10.0,
+            0.0,
+            0.0
+          ]
+        },
+        "transfer_increment_nl": 25.0,
+        "transfers_per_source": 1
+      },
+      "total_transfer_volume_nl": 5950.0,
+      "total_transfer_volume_ul": 5.95,
+      "transfer_count": 235
+    },
+    {
+      "barcode": null,
+      "barcode_record": null,
+      "barcode_status": "not saved",
+      "created_utc": "2026-12-09T18:38:02.664507+00:00",
+      "design_names": [
+        "MK_fold_Book1_1U1",
+        "MK_fold_Book1_2U2",
+        "MK_fold_Book1_1UH2",
+        "MK_fold_Book1_2UH2",
+        "MK_fold_Book1_1U5",
+        "MK_fold_Book1_2U6",
+        "U-Apt_H01-09_R1",
+        "U-Apt_H01-10_R1",
+        "U-Apt_H01-11_R1",
+        "U-Apt_H03-02_R1",
+        "U-Apt_H03-04_R1",
+        "U-Apt_H03-08_R1",
+        "U-Apt_H03-10_R1",
+        "U-Apt_H03-12_R1",
+        "U-Apt_H05-02_R1",
+        "U-Apt_H05-04_R1",
+        "U-Apt_H05-08_R1",
+        "U-Apt_H05-10_R1",
+        "U-Apt_H05-12_R1",
+        "U-Apt_H07-08_R1",
+        "U-Apt_H07-09_R1",
+        "U-Apt_H07-10_R1",
+        "U-Apt_H07-11_R1",
+        "U-Apt_H07-12_R1",
+        "U-Apt_H09-01_R1",
+        "U-Apt_H09-05_R1",
+        "U-Apt_H09-09_R1",
+        "U-Apt_H09-10_R1",
+        "U-Apt_H09-11_R1",
+        "U-Apt_H11-01_R1",
+        "U-Apt_H11-05_R1",
+        "U-Apt_H11-09_R1",
+        "U-Apt_H11-10_R1",
+        "U-Apt_H11-11_R1",
+        "U-Apt_H13-02_R1",
+        "U-Apt_H13-03_R1",
+        "U-Apt_H13-04_R1",
+        "U-Apt_H13-08_R1",
+        "U-Apt_H13-12_R1",
+        "U-Apt_H15-09_R1",
+        "U-Apt_H15-10_R1",
+        "U-Apt_H15-11_R1",
+        "D-Biotin_H01-01",
+        "D-Biotin_H01-05",
+        "D-Biotin_H15-01",
+        "D-Biotin_H15-05",
+        "MK_fold_flexible_hinge_mixture"
+      ],
+      "destination_plate_name": "Destination[1]",
+      "destination_plate_size": 384,
+      "destination_well_volumes": [
+        {
+          "destination_well": "A03",
+          "transfer_count": 235,
+          "transfer_volume_nl": 5950.0,
+          "transfer_volume_ul": 5.95
+        }
+      ],
+      "destination_wells": [
+        "A03"
+      ],
+      "id": "0543ef9bf7ba420c962ec522787e4b91",
+      "mixing_recipe": "mixing_recipes/mixing_recipe_03_smile_v3.csv",
+      "picklist": "picklist_combined.csv",
+      "run_name": "smile_v3",
+      "selection_panels": [
+        {
+          "active": [
+            [
+              "O",
+              "23"
+            ]
+          ],
+          "columns": [
+            "23"
+          ],
+          "group": "Hinges",
+          "label": "Flexible hinge mixture \u2014 O23 (18 staples)",
+          "rows": [
+            "O"
+          ],
+          "selected": [
+            [
+              "O",
+              "23"
+            ]
+          ],
+          "selected_names": [
+            "MK_fold_flexible_hinge_mixture"
+          ],
+          "site_concentrations_nm": {
+            "MK_fold_flexible_hinge_mixture": 50.0
+          },
+          "site_fractions": {
+            "MK_fold_flexible_hinge_mixture": 1.0
+          },
+          "total_stock_um": 100.0
+        },
+        {
+          "active": [
+            [
+              "H00",
+              "01"
+            ],
+            [
+              "H01",
+              "12"
+            ],
+            [
+              "H07",
+              "06"
+            ],
+            [
+              "H09",
+              "07"
+            ],
+            [
+              "H13",
+              "01"
+            ],
+            [
+              "H15",
+              "12"
+            ]
+          ],
+          "columns": [
+            "12",
+            "11",
+            "10",
+            "09",
+            "08",
+            "07",
+            "06",
+            "05",
+            "04",
+            "03",
+            "02",
+            "01"
+          ],
+          "group": "MK_fold \u00b7 Book 1",
+          "label": "Up",
+          "mirror_columns": true,
+          "rows": [
+            "H00",
+            "H01",
+            "H02",
+            "H03",
+            "H04",
+            "H05",
+            "H06",
+            "H07",
+            "H08",
+            "H09",
+            "H10",
+            "H11",
+            "H12",
+            "H13",
+            "H14",
+            "H15"
+          ],
+          "selected": [
+            [
+              "H00",
+              "01"
+            ],
+            [
+              "H01",
+              "12"
+            ],
+            [
+              "H07",
+              "06"
+            ],
+            [
+              "H09",
+              "07"
+            ],
+            [
+              "H13",
+              "01"
+            ],
+            [
+              "H15",
+              "12"
+            ]
+          ],
+          "selected_names": [
+            "MK_fold_Book1_1U1",
+            "MK_fold_Book1_2U2",
+            "MK_fold_Book1_1UH2",
+            "MK_fold_Book1_2UH2",
+            "MK_fold_Book1_1U5",
+            "MK_fold_Book1_2U6"
+          ],
+          "site_concentrations_nm": {
+            "MK_fold_Book1_1U1": 50.0,
+            "MK_fold_Book1_1U5": 50.0,
+            "MK_fold_Book1_1UH2": 50.0,
+            "MK_fold_Book1_2U2": 50.0,
+            "MK_fold_Book1_2U6": 50.0,
+            "MK_fold_Book1_2UH2": 50.0
+          },
+          "site_fractions": {
+            "MK_fold_Book1_1U1": 1.0,
+            "MK_fold_Book1_1U5": 1.0,
+            "MK_fold_Book1_1UH2": 1.0,
+            "MK_fold_Book1_2U2": 1.0,
+            "MK_fold_Book1_2U6": 1.0,
+            "MK_fold_Book1_2UH2": 1.0
+          },
+          "spacing_x_nm": 9.9,
+          "spacing_y_nm": 2.55,
+          "x_shift": null,
+          "y_shift": null
+        },
+        {
+          "active": [
+            [
+              "H01",
+              "01"
+            ],
+            [
+              "H01",
+              "02"
+            ],
+            [
+              "H01",
+              "03"
+            ],
+            [
+              "H01",
+              "04"
+            ],
+            [
+              "H01",
+              "05"
+            ],
+            [
+              "H01",
+              "06"
+            ],
+            [
+              "H01",
+              "07"
+            ],
+            [
+              "H01",
+              "08"
+            ],
+            [
+              "H01",
+              "09"
+            ],
+            [
+              "H01",
+              "10"
+            ],
+            [
+              "H01",
+              "11"
+            ],
+            [
+              "H01",
+              "12"
+            ],
+            [
+              "H03",
+              "01"
+            ],
+            [
+              "H03",
+              "02"
+            ],
+            [
+              "H03",
+              "03"
+            ],
+            [
+              "H03",
+              "04"
+            ],
+            [
+              "H03",
+              "05"
+            ],
+            [
+              "H03",
+              "06"
+            ],
+            [
+              "H03",
+              "07"
+            ],
+            [
+              "H03",
+              "08"
+            ],
+            [
+              "H03",
+              "09"
+            ],
+            [
+              "H03",
+              "10"
+            ],
+            [
+              "H03",
+              "11"
+            ],
+            [
+              "H03",
+              "12"
+            ],
+            [
+              "H05",
+              "01"
+            ],
+            [
+              "H05",
+              "02"
+            ],
+            [
+              "H05",
+              "03"
+            ],
+            [
+              "H05",
+              "04"
+            ],
+            [
+              "H05",
+              "05"
+            ],
+            [
+              "H05",
+              "06"
+            ],
+            [
+              "H05",
+              "07"
+            ],
+            [
+              "H05",
+              "08"
+            ],
+            [
+              "H05",
+              "09"
+            ],
+            [
+              "H05",
+              "10"
+            ],
+            [
+              "H05",
+              "11"
+            ],
+            [
+              "H05",
+              "12"
+            ],
+            [
+              "H07",
+              "01"
+            ],
+            [
+              "H07",
+              "02"
+            ],
+            [
+              "H07",
+              "03"
+            ],
+            [
+              "H07",
+              "04"
+            ],
+            [
+              "H07",
+              "05"
+            ],
+            [
+              "H07",
+              "06"
+            ],
+            [
+              "H07",
+              "07"
+            ],
+            [
+              "H07",
+              "08"
+            ],
+            [
+              "H07",
+              "09"
+            ],
+            [
+              "H07",
+              "10"
+            ],
+            [
+              "H07",
+              "11"
+            ],
+            [
+              "H07",
+              "12"
+            ],
+            [
+              "H09",
+              "01"
+            ],
+            [
+              "H09",
+              "02"
+            ],
+            [
+              "H09",
+              "03"
+            ],
+            [
+              "H09",
+              "04"
+            ],
+            [
+              "H09",
+              "05"
+            ],
+            [
+              "H09",
+              "06"
+            ],
+            [
+              "H09",
+              "07"
+            ],
+            [
+              "H09",
+              "08"
+            ],
+            [
+              "H09",
+              "09"
+            ],
+            [
+              "H09",
+              "10"
+            ],
+            [
+              "H09",
+              "11"
+            ],
+            [
+              "H09",
+              "12"
+            ],
+            [
+              "H11",
+              "01"
+            ],
+            [
+              "H11",
+              "02"
+            ],
+            [
+              "H11",
+              "03"
+            ],
+            [
+              "H11",
+              "04"
+            ],
+            [
+              "H11",
+              "05"
+            ],
+            [
+              "H11",
+              "06"
+            ],
+            [
+              "H11",
+              "07"
+            ],
+            [
+              "H11",
+              "08"
+            ],
+            [
+              "H11",
+              "09"
+            ],
+            [
+              "H11",
+              "10"
+            ],
+            [
+              "H11",
+              "11"
+            ],
+            [
+              "H11",
+              "12"
+            ],
+            [
+              "H13",
+              "01"
+            ],
+            [
+              "H13",
+              "02"
+            ],
+            [
+              "H13",
+              "03"
+            ],
+            [
+              "H13",
+              "04"
+            ],
+            [
+              "H13",
+              "05"
+            ],
+            [
+              "H13",
+              "06"
+            ],
+            [
+              "H13",
+              "07"
+            ],
+            [
+              "H13",
+              "08"
+            ],
+            [
+              "H13",
+              "09"
+            ],
+            [
+              "H13",
+              "10"
+            ],
+            [
+              "H13",
+              "11"
+            ],
+            [
+              "H13",
+              "12"
+            ],
+            [
+              "H15",
+              "01"
+            ],
+            [
+              "H15",
+              "02"
+            ],
+            [
+              "H15",
+              "03"
+            ],
+            [
+              "H15",
+              "04"
+            ],
+            [
+              "H15",
+              "05"
+            ],
+            [
+              "H15",
+              "06"
+            ],
+            [
+              "H15",
+              "07"
+            ],
+            [
+              "H15",
+              "08"
+            ],
+            [
+              "H15",
+              "09"
+            ],
+            [
+              "H15",
+              "10"
+            ],
+            [
+              "H15",
+              "11"
+            ],
+            [
+              "H15",
+              "12"
+            ]
+          ],
+          "columns": [
+            "12",
+            "11",
+            "10",
+            "09",
+            "08",
+            "07",
+            "06",
+            "05",
+            "04",
+            "03",
+            "02",
+            "01"
+          ],
+          "group": "LowConc PAINT R1",
+          "label": "U-Apt R1",
+          "mirror_columns": true,
+          "rows": [
+            "H01",
+            "H03",
+            "H05",
+            "H07",
+            "H09",
+            "H11",
+            "H13",
+            "H15"
+          ],
+          "selected": [
+            [
+              "H01",
+              "11"
+            ],
+            [
+              "H01",
+              "10"
+            ],
+            [
+              "H01",
+              "09"
+            ],
+            [
+              "H03",
+              "12"
+            ],
+            [
+              "H03",
+              "10"
+            ],
+            [
+              "H03",
+              "08"
+            ],
+            [
+              "H03",
+              "04"
+            ],
+            [
+              "H03",
+              "02"
+            ],
+            [
+              "H05",
+              "12"
+            ],
+            [
+              "H05",
+              "10"
+            ],
+            [
+              "H05",
+              "08"
+            ],
+            [
+              "H05",
+              "04"
+            ],
+            [
+              "H05",
+              "02"
+            ],
+            [
+              "H07",
+              "12"
+            ],
+            [
+              "H07",
+              "11"
+            ],
+            [
+              "H07",
+              "10"
+            ],
+            [
+              "H07",
+              "09"
+            ],
+            [
+              "H07",
+              "08"
+            ],
+            [
+              "H09",
+              "11"
+            ],
+            [
+              "H09",
+              "10"
+            ],
+            [
+              "H09",
+              "09"
+            ],
+            [
+              "H09",
+              "05"
+            ],
+            [
+              "H09",
+              "01"
+            ],
+            [
+              "H11",
+              "11"
+            ],
+            [
+              "H11",
+              "10"
+            ],
+            [
+              "H11",
+              "09"
+            ],
+            [
+              "H11",
+              "05"
+            ],
+            [
+              "H11",
+              "01"
+            ],
+            [
+              "H13",
+              "12"
+            ],
+            [
+              "H13",
+              "08"
+            ],
+            [
+              "H13",
+              "04"
+            ],
+            [
+              "H13",
+              "03"
+            ],
+            [
+              "H13",
+              "02"
+            ],
+            [
+              "H15",
+              "11"
+            ],
+            [
+              "H15",
+              "10"
+            ],
+            [
+              "H15",
+              "09"
+            ]
+          ],
+          "selected_names": [
+            "U-Apt_H01-11_R1",
+            "U-Apt_H01-10_R1",
+            "U-Apt_H01-09_R1",
+            "U-Apt_H03-12_R1",
+            "U-Apt_H03-10_R1",
+            "U-Apt_H03-08_R1",
+            "U-Apt_H03-04_R1",
+            "U-Apt_H03-02_R1",
+            "U-Apt_H05-12_R1",
+            "U-Apt_H05-10_R1",
+            "U-Apt_H05-08_R1",
+            "U-Apt_H05-04_R1",
+            "U-Apt_H05-02_R1",
+            "U-Apt_H07-12_R1",
+            "U-Apt_H07-11_R1",
+            "U-Apt_H07-10_R1",
+            "U-Apt_H07-09_R1",
+            "U-Apt_H07-08_R1",
+            "U-Apt_H09-11_R1",
+            "U-Apt_H09-10_R1",
+            "U-Apt_H09-09_R1",
+            "U-Apt_H09-05_R1",
+            "U-Apt_H09-01_R1",
+            "U-Apt_H11-11_R1",
+            "U-Apt_H11-10_R1",
+            "U-Apt_H11-09_R1",
+            "U-Apt_H11-05_R1",
+            "U-Apt_H11-01_R1",
+            "U-Apt_H13-12_R1",
+            "U-Apt_H13-08_R1",
+            "U-Apt_H13-04_R1",
+            "U-Apt_H13-03_R1",
+            "U-Apt_H13-02_R1",
+            "U-Apt_H15-11_R1",
+            "U-Apt_H15-10_R1",
+            "U-Apt_H15-09_R1"
+          ],
+          "site_concentrations_nm": {
+            "U-Apt_H01-09_R1": 50.0,
+            "U-Apt_H01-10_R1": 50.0,
+            "U-Apt_H01-11_R1": 50.0,
+            "U-Apt_H03-02_R1": 50.0,
+            "U-Apt_H03-04_R1": 50.0,
+            "U-Apt_H03-08_R1": 50.0,
+            "U-Apt_H03-10_R1": 50.0,
+            "U-Apt_H03-12_R1": 50.0,
+            "U-Apt_H05-02_R1": 50.0,
+            "U-Apt_H05-04_R1": 50.0,
+            "U-Apt_H05-08_R1": 50.0,
+            "U-Apt_H05-10_R1": 50.0,
+            "U-Apt_H05-12_R1": 50.0,
+            "U-Apt_H07-08_R1": 50.0,
+            "U-Apt_H07-09_R1": 50.0,
+            "U-Apt_H07-10_R1": 50.0,
+            "U-Apt_H07-11_R1": 50.0,
+            "U-Apt_H07-12_R1": 50.0,
+            "U-Apt_H09-01_R1": 50.0,
+            "U-Apt_H09-05_R1": 50.0,
+            "U-Apt_H09-09_R1": 50.0,
+            "U-Apt_H09-10_R1": 50.0,
+            "U-Apt_H09-11_R1": 50.0,
+            "U-Apt_H11-01_R1": 50.0,
+            "U-Apt_H11-05_R1": 50.0,
+            "U-Apt_H11-09_R1": 50.0,
+            "U-Apt_H11-10_R1": 50.0,
+            "U-Apt_H11-11_R1": 50.0,
+            "U-Apt_H13-02_R1": 50.0,
+            "U-Apt_H13-03_R1": 50.0,
+            "U-Apt_H13-04_R1": 50.0,
+            "U-Apt_H13-08_R1": 50.0,
+            "U-Apt_H13-12_R1": 50.0,
+            "U-Apt_H15-09_R1": 50.0,
+            "U-Apt_H15-10_R1": 50.0,
+            "U-Apt_H15-11_R1": 50.0
+          },
+          "site_fractions": {
+            "U-Apt_H01-09_R1": 1.0,
+            "U-Apt_H01-10_R1": 1.0,
+            "U-Apt_H01-11_R1": 1.0,
+            "U-Apt_H03-02_R1": 1.0,
+            "U-Apt_H03-04_R1": 1.0,
+            "U-Apt_H03-08_R1": 1.0,
+            "U-Apt_H03-10_R1": 1.0,
+            "U-Apt_H03-12_R1": 1.0,
+            "U-Apt_H05-02_R1": 1.0,
+            "U-Apt_H05-04_R1": 1.0,
+            "U-Apt_H05-08_R1": 1.0,
+            "U-Apt_H05-10_R1": 1.0,
+            "U-Apt_H05-12_R1": 1.0,
+            "U-Apt_H07-08_R1": 1.0,
+            "U-Apt_H07-09_R1": 1.0,
+            "U-Apt_H07-10_R1": 1.0,
+            "U-Apt_H07-11_R1": 1.0,
+            "U-Apt_H07-12_R1": 1.0,
+            "U-Apt_H09-01_R1": 1.0,
+            "U-Apt_H09-05_R1": 1.0,
+            "U-Apt_H09-09_R1": 1.0,
+            "U-Apt_H09-10_R1": 1.0,
+            "U-Apt_H09-11_R1": 1.0,
+            "U-Apt_H11-01_R1": 1.0,
+            "U-Apt_H11-05_R1": 1.0,
+            "U-Apt_H11-09_R1": 1.0,
+            "U-Apt_H11-10_R1": 1.0,
+            "U-Apt_H11-11_R1": 1.0,
+            "U-Apt_H13-02_R1": 1.0,
+            "U-Apt_H13-03_R1": 1.0,
+            "U-Apt_H13-04_R1": 1.0,
+            "U-Apt_H13-08_R1": 1.0,
+            "U-Apt_H13-12_R1": 1.0,
+            "U-Apt_H15-09_R1": 1.0,
+            "U-Apt_H15-10_R1": 1.0,
+            "U-Apt_H15-11_R1": 1.0
+          },
+          "spacing_x_nm": 9.9,
+          "spacing_y_nm": 5.1,
+          "x_shift": null,
+          "y_shift": null
+        },
+        {
+          "active": [
+            [
+              "H01",
+              "01"
+            ],
+            [
+              "H01",
+              "05"
+            ],
+            [
+              "H01",
+              "08"
+            ],
+            [
+              "H01",
+              "12"
+            ],
+            [
+              "H15",
+              "01"
+            ],
+            [
+              "H15",
+              "05"
+            ],
+            [
+              "H15",
+              "08"
+            ],
+            [
+              "H15",
+              "12"
+            ]
+          ],
+          "columns": [
+            "01",
+            "02",
+            "03",
+            "04",
+            "05",
+            "06",
+            "07",
+            "08",
+            "09",
+            "10",
+            "11",
+            "12"
+          ],
+          "group": "LowConc PAINT R1",
+          "label": "D-Biotin",
+          "mirror_columns": false,
+          "rows": [
+            "H01",
+            "H03",
+            "H05",
+            "H07",
+            "H09",
+            "H11",
+            "H13",
+            "H15"
+          ],
+          "selected": [
+            [
+              "H01",
+              "01"
+            ],
+            [
+              "H01",
+              "05"
+            ],
+            [
+              "H15",
+              "01"
+            ],
+            [
+              "H15",
+              "05"
+            ]
+          ],
+          "selected_names": [
+            "D-Biotin_H01-01",
+            "D-Biotin_H01-05",
+            "D-Biotin_H15-01",
+            "D-Biotin_H15-05"
+          ],
+          "site_concentrations_nm": {
+            "D-Biotin_H01-01": 50.0,
+            "D-Biotin_H01-05": 50.0,
+            "D-Biotin_H15-01": 50.0,
+            "D-Biotin_H15-05": 50.0
+          },
+          "site_fractions": {
+            "D-Biotin_H01-01": 1.0,
+            "D-Biotin_H01-05": 1.0,
+            "D-Biotin_H15-01": 1.0,
+            "D-Biotin_H15-05": 1.0
+          },
+          "spacing_x_nm": 9.9,
+          "spacing_y_nm": 5.1,
+          "x_shift": null,
+          "y_shift": null
+        }
+      ],
+      "source_run_id": "2e4af942a4bb4f0390a6a7d5115c2189",
+      "synthesis_settings": {
+        "base_transfer_volume_nl": 25.0,
+        "max_destination_volume_ul": 10.0,
+        "minimum_transfer_nl": 25.0,
+        "mixing": {
+          "desired": [
+            10.0,
+            50.0,
+            5.0,
+            1.0,
+            12.0,
+            5.0
+          ],
+          "magnesium": [
+            0.0,
+            0.0,
+            100.0,
+            0.0
+          ],
+          "scaffold": [
+            100.0,
+            1.0,
+            0.0,
+            0.0
+          ],
+          "sodium": [
+            0.0,
+            0.0,
+            0.0,
+            100.0
+          ],
+          "staple": [
+            20000.0,
+            1.0,
+            0.0,
+            0.0
+          ],
+          "te_10x": [
+            0.0,
+            10.0,
+            0.0,
+            0.0
+          ]
+        },
+        "transfer_increment_nl": 25.0,
+        "transfers_per_source": 1
+      },
+      "total_transfer_volume_nl": 5950.0,
+      "total_transfer_volume_ul": 5.95,
+      "transfer_count": 235
+    }
+  ],
+  "volume_description": "Sum of picklist transfers delivered into each destination well in this export; excludes separately added mixing reagents and prior well contents."
+}

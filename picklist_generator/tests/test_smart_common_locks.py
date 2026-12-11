@@ -64,7 +64,7 @@ def test_overlap_converts_once_and_removes_separate_r1(app, r1_title, index, loc
     assert replacement[0]["Transfer Volume"] == 25  # Common lock 50 nM, stock 200 µM.
     assert "Panel: Smart common locks (p2)" in replacement[0]["Sample Comments"]
     assert variant["name"] in replacement[0]["Sample Comments"]
-    assert not any(row["Source Plate Name"] in {"SourcePlate6[6]", "SourcePlate7[7]"} for row in app.last_picklist)
+    assert not any(row["Source Plate Name"] in {"SourcePlate6[6]", "R1_PAINT_20uM[7]"} for row in app.last_picklist)
     assert app.last_selection_panels[0]["selected_names"] == [variant["name"]]
     assert app.last_design_names == [variant["name"]]
 
@@ -92,7 +92,7 @@ def test_common_settings_and_other_r1_selections_are_preserved(app):
         error.assert_not_called()
     combined = next(row for row in app.last_picklist if row["Source Plate Name"] == "SourcePlate3[3]")
     assert combined["Transfer Volume"] == 25
-    assert sum(row["Source Plate Name"] == "SourcePlate7[7]" for row in app.last_picklist) == 1
+    assert sum(row["Source Plate Name"] == "R1_PAINT_20uM[7]" for row in app.last_picklist) == 1
     locks.clear()
     assert "U-Apt_H05-12_R1" in r1.selected()
     assert r1.site_target("U-Apt_H05-12_R1") == 25

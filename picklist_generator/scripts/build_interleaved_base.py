@@ -66,7 +66,7 @@ def build(workbook, reference, output):
     result = add_biotin_inventory(result)
     result.sort(key=lambda r: r['Well Position'])
     with Path(output).open('w', encoding='utf-8', newline='') as handle:
-        handle.write('Plate SourcePlate8[8]\n')
+        handle.write('Plate Book_Ref_20uM[8]\n')
         writer = csv.DictWriter(handle, fieldnames=list(result[0]))
         writer.writeheader()
         writer.writerows(result)

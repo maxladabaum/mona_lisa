@@ -38,12 +38,13 @@ class MonaLisaViewTests(unittest.TestCase):
         for title, color in (("R1 R", "#ff0000"), ("R1 B", "#0000ff"), ("R1 G", "#00ff00")):
             with self.subTest(title=title):
                 _, filename, plate, panels = definitions[title]
-                self.assertEqual((filename, plate, panels), original[1:])
+                self.assertEqual((filename, plate), original[1:3])
+                self.assertEqual(panels, original[3][:1])  # RGB uses R1, without the D-Biotin panel.
                 view = SetView(self.root, title, SHEET_DIR / filename, plate, panels)
-                self.assertEqual(view.excess_multiplier.get(), "5")
+                self.assertEqual(view.excess_multiplier.get(), "1")
                 self.assertEqual(view.desired_concentration_nm.get(), "25")
                 self.assertEqual(view.concentration_nm, 20000.0)
-                self.assertEqual(view.plate_name, "SourcePlate7[7]")
+                self.assertEqual(view.plate_name, "R1_PAINT_20uM[7]")
                 view.base_transfer_volume.set("100")  # Makes the tested 50% split droplet-compatible.
                 name = next(name for name in view.circle_sites if view.selectable[name])
                 view.variables[name].set(True)

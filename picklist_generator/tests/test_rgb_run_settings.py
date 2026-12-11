@@ -103,3 +103,26 @@ def test_rgb_settings_persist_separately(app):
         assert float(reopened.max_volume.get()) == 99
     finally:
         reopened.destroy()
+
+
+@pytest.mark.parametrize('replacement,biotin,expected', [
+    ('SourcePlate7[7]', 'SourcePlate8[8]', ('R1_PAINT_20uM[7]', 'Book_Ref_20uM[8]')),
+    ('R1_PAINT_20uM[7]', 'Book_Ref_20uM[8]', ('R1_PAINT_20uM[7]', 'Book_Ref_20uM[8]')),
+    ('Custom R1', 'Custom biotin', ('Custom R1', 'Custom biotin')),
+])
+def test_saved_source_plate_labels_migrate_and_preserve_custom_names(tmp_path, monkeypatch, replacement, biotin, expected):
+    for name in ('CONFIG_PATH', 'PLATE_STATE_PATH', 'STORAGE_STATE_PATH'):
+        monkeypatch.setattr(picklist_app, name, tmp_path / (name + '.json'))
+    picklist_app.CONFIG_PATH.write_text(json.dumps({'image_run_settings': {
+        'replacement_plate': replacement, 'biotin_plate': biotin,
+    }}))
+    instance = picklist_app.PicklistApp()
+    instance.withdraw()
+    try:
+        rgb = instance.rgb_image_view
+        assert (rgb.replacement_plate.get(), rgb.biotin_plate.get()) == expected
+        instance._flush_config()
+        saved = json.loads(picklist_app.CONFIG_PATH.read_text())['image_run_settings']
+        assert (saved['replacement_plate'], saved['biotin_plate']) == expected
+    finally:
+        instance.destroy()

@@ -246,7 +246,7 @@ Automatic drift-session caching is separate from saved analyses: it can restore 
 
 Open **6 · Reconstruct Composite Image…** after classification, including a completed subset of a tiled run.
 
-1. Choose **Load saved RGB picklist batch…** and load the batch's `image_manifest.json`. It supplies barcode-to-color/position mappings, active image sites, and display orientation. Manual mappings and saved encoding/mapping JSON are also supported for overlay reconstruction.
+1. Choose **Load manifest** and load the batch's `image_manifest.json`. It supplies barcode-to-color/position mappings, active image sites, and display orientation. Manual mappings and saved encoding/mapping JSON are also supported for overlay reconstruction.
 2. Review the per-template table. Original design names and exported barcode-template names are matched automatically; assign renamed templates explicitly. Unmatched controls are excluded until mapped and included.
 3. Enable **Preview image region** and check the image-side extraction rectangle against measured localizations. The local frame uses X right/Y up; decoded image shifts use right/down. Check saved template mirrors, section orientation, and final display rotation separately.
 4. Select **Localization Overlay (Existing)**, set output pixel size and rendering controls, then **Build composite**.
@@ -325,7 +325,7 @@ Each selected site retains its percentage. Changing the percentage picker affect
 
 **Base plates and hinges:** the app supports the 200 µM base plate and both original-layout and interleaved 20 µM base inventories. Logical replacement keys remain distinct from actual source-well addresses. The interleaved inventory uses the ordered rigid connectors; flexible hinges are unavailable for that inventory. Other supported inventories offer flexible or rigid hinges as defined by their sheets. See the [interleaved plate/loading guide](picklist_generator/replacement_sheets/book_base_20uM_interleaved.README.md).
 
-**Low-concentration and biotin panels:** LowConc PAINT R1 uses the R1 replacement layout with its own stock/source definition. Its D-Biotin panel uses the eight additions at `SourcePlate8[8]`, P17–P24; selecting the same biotin target in another panel is a clash. Source CSVs and displayed stocks determine transfers, so confirm them against the loaded laboratory plates.
+**Low-concentration and biotin panels:** LowConc PAINT R1 uses the R1 replacement layout with its own stock/source definition. Its D-Biotin panel uses the eight additions at `Book_Ref_20uM[8]`, P17–P24; selecting the same biotin target in another panel is a clash. Source CSVs and displayed stocks determine transfers, so confirm them against the loaded laboratory plates.
 
 **miRNA:** independent miR-21, miR-141, miR-155, miR-210, and miR-223 panels, Smart common locks, and previous row-B panels preserve explicit selections when you switch views. No target locks are automatically selected. A Smart common lock overlapping an R1 selection upgrades to the combined lock+R1 staple, marks the R1 site **via lock**, and produces one combined transfer using the lock's settings. Deselecting either component restores the corresponding standalone behavior. Other clashes remain errors. The [miRNA reference](picklist_generator/README.md#independent-mirna-panels) lists physical mappings and source variants.
 
@@ -434,7 +434,7 @@ Changing relevant image/schema/synthesis settings invalidates prepared runs so e
 
 **Image physics:** linear-light processing is enabled by default, so sRGB 128 corresponds to roughly 21.6% intensity rather than 50%. Intensities are quantized to fractions feasible with the selected stocks and droplet constraints. Barcode sites remain 0%/100%. The full six-column analog field has 9.9 nm horizontal and 5.1 nm vertical site pitch; active-canvas/layout changes alter its dimensions, so use the exported manifest for the specific experiment.
 
-**Mandatory RGB biotin:** every newly prepared image design includes all eight D-Biotin staples, by default from 20 µM stock at `SourcePlate8[8]`, P17–P24. Their independent target is separate from the base and RGB targets, and their original competitors are omitted. Confirm those wells are loaded using the [D-Biotin map](picklist_generator/replacement_sheets/book_base_20uM_interleaved.README.md#d-biotin-loading-map). Previously saved picklists do not update automatically.
+**Mandatory RGB biotin:** every newly prepared image design includes all eight D-Biotin staples, by default from 20 µM stock at `Book_Ref_20uM[8]`, P17–P24. Their independent target is separate from the base and RGB targets, and their original competitors are omitted. Confirm those wells are loaded using the [D-Biotin map](picklist_generator/replacement_sheets/book_base_20uM_interleaved.README.md#d-biotin-loading-map). Previously saved picklists do not update automatically.
 
 Automatic PAINT alignment-template export is enabled by default when preparing runs. **Open alignment templates** opens `rgb_alignment_templates/<batch ID>/`, containing per-design barcode PNGs/sidecars, shared fiducial templates when defined, schema, and a mapping manifest. Analog image pixels are excluded from barcode templates. Export the reusable bit schema separately for PAINT Step 3.
 

@@ -1485,7 +1485,7 @@ valid when assigning color and shifts manually.
 ### Reconstruct from a saved RGB picklist batch
 
 In **Reconstruct Composite Image**, load the classification templates, then use
-**Load saved RGB picklist batch…** and select `image_manifest.json` from the
+**Load manifest** and select `image_manifest.json` from the
 Picklist Generator's **Save image batch** folder. The manifest supplies barcode,
 RGB channel, XY placement, active image columns, and whole-image rotation.
 A plain Echo transfer CSV does not contain the RGB placement information.
@@ -1602,7 +1602,7 @@ extraction, and source-coordinate preparation, with long-operation activity
 updates. Existing caches need not be deleted after upgrading.
 
 Older analyses did not save the RGB manifest or reconstruction mappings. For
-these, load **Load saved RGB picklist batch…** after import and define the image
+these, load **Load manifest** after import and define the image
 region. New analysis saves retain an existing reconstruction configuration and
 embedded manifest, which this loader restores automatically. Choose **Save
 reconstruction session…** to convert the imported inputs to the compact,
@@ -1612,7 +1612,7 @@ fixed-region `.paintrecon` format described below.
 
 After **Load reconstruction from analysis** (or a normal analysis load), open
 **6 · Reconstruct Composite Image…** if needed, load
-**Load saved RGB picklist batch…**, and set the image-side rectangle. Use
+**Load manifest**, and set the image-side rectangle. Use
 **Save reconstruction session…** to write a single `.paintrecon` file. If the
 batch manifest has not been loaded yet, saving opens its file picker first and
 keeps the region currently defined in the reconstruction window.
@@ -1763,6 +1763,16 @@ This entry opens the composite editor and loads the selected session in the
 background; no source data or full analysis needs to be loaded first. Then
 click **Build composite** to regenerate the image.
 
+For large datasets, reopening only the reconstruction session avoids retaining
+the full analysis alongside reconstruction. Source filtering uses packed masks
+and one output coordinate array, and extraction buffers are released before
+final image processing. The spatial index still grows with the number of retained
+localizations. On macOS, reconstruction checks for at least 2 GiB of startup-disk
+space before building and during source preparation; it stops with recovery
+instructions if space falls below that threshold. This reserves some swap
+headroom but does not guarantee enough memory for every dataset. Free startup-disk
+space before retrying, even if the dataset itself lives on an external drive.
+
 ## Binary occupancy reconstruction
 
 The composite editor now offers **Localization Overlay (Existing)** (the default),
@@ -1792,7 +1802,7 @@ shows the unrendered fractions in their programmed cells.
 ### Using the new mode
 
 1. Complete classification, open **6 · Reconstruct Composite Image…**, and load
-   **Load saved RGB picklist batch…** with its `image_manifest.json`.
+   **Load manifest** with its `image_manifest.json`.
 2. Check the barcode mappings and image region as usual. The manifest must include
    physical analog site identifiers and pixel assignments. Encoding settings with
    only a codebook cannot establish these assignments and are insufficient for

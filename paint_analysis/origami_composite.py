@@ -4,12 +4,28 @@ from contextlib import contextmanager
 import threading
 import time
 import json
+import shutil
+import sys
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 from scipy.ndimage import gaussian_filter
 from scipy.spatial import cKDTree
+
+
+def check_reconstruction_disk_headroom(minimum_bytes=2 * 1024 ** 3):
+    """Preserve startup-volume swap headroom before large reconstruction work."""
+    if sys.platform != 'darwin':
+        return
+    free = shutil.disk_usage(Path.home()).free
+    if free < minimum_bytes:
+        raise RuntimeError(
+            f'Reconstruction stopped: the startup disk has only {free / 1024 ** 3:.2f} GiB free '
+            f'(minimum {minimum_bytes / 1024 ** 3:.0f} GiB). macOS needs this disk for memory swap, '
+            'even when the dataset is on an external drive. Free startup-disk space and retry. '
+            'For a large dataset, restart the app and open the saved reconstruction session '
+            'without loading the full analysis. This check cannot guarantee sufficient memory.')
 
 
 @contextmanager
@@ -399,7 +415,10 @@ def _reconstruction_source(source, results, names, settings, progress=None, chun
     Keep the union of circumscribed circles, including duplicate localizations.
     Exact rectangle/exclusion tests still happen in extract_image_points. This
     avoids building a tree (and a float64 copy) of the entire acquisition.
+    Retain packed selection masks, then fill one exact-sized output array;
+    never hold both all selected coordinate chunks and their concatenation.
     """
+    check_reconstruction_disk_headroom()
     local_center = np.array([settings.left_nm + settings.width_nm / 2,
                              settings.top_nm - settings.height_nm / 2])
     centers = []
@@ -422,31 +441,48 @@ def _reconstruction_source(source, results, names, settings, progress=None, chun
     margin = 32 * np.finfo(float).eps * max(1., radius, np.abs(centers).max())
     radius += margin
     lower, upper = centers.min(axis=0) - radius, centers.max(axis=0) + radius
-    chunks = []
+    selections = []
     retained = 0
+    last_disk_check = time.monotonic()
     if progress:
         progress(f'Scanning source coordinates: 0/{len(source):,} (0%)')
     for start in range(0, len(source), chunk_size):
+        if time.monotonic() - last_disk_check >= 1:
+            check_reconstruction_disk_headroom()
+            last_disk_check = time.monotonic()
         stop = min(start + chunk_size, len(source))
         block = np.asarray(source[start:stop], dtype=float)
         if not np.all(np.isfinite(block)):
             raise ValueError("Load finite source localization coordinates before reconstruction.")
-        nearby = block[np.all((block >= lower) & (block <= upper), axis=1)]
-        if len(nearby):
-            distances, _ = tree.query(nearby, distance_upper_bound=radius)
-            selected = nearby[np.isfinite(distances)]
-            if len(selected):
-                chunks.append(selected)
-                retained += len(selected)
+        keep = np.all((block >= lower) & (block <= upper), axis=1)
+        if np.any(keep):
+            distances, _ = tree.query(block[keep], distance_upper_bound=radius)
+            keep[keep] = np.isfinite(distances)
+            count = int(np.count_nonzero(keep))
+            if count:
+                selections.append((start, stop, count, np.packbits(keep)))
+                retained += count
         if progress:
             progress(f'Scanning source coordinates: {stop:,}/{len(source):,} '
                      f'({stop / len(source):.0%}); {retained:,} nearby localizations')
     if progress:
         progress(f'Assembling {retained:,} nearby source coordinates…')
-    return np.concatenate(chunks) if chunks else np.empty((0, 2), dtype=float)
+    del tree
+    check_reconstruction_disk_headroom()
+    selected = np.empty((retained, 2), dtype=float)
+    cursor = 0
+    for start, stop, count, packed in selections:
+        if time.monotonic() - last_disk_check >= 1:
+            check_reconstruction_disk_headroom()
+            last_disk_check = time.monotonic()
+        keep = np.unpackbits(packed, count=stop - start).view(np.bool_)
+        selected[cursor:cursor + count] = source[start:stop][keep]
+        cursor += count
+    return selected
 
 
 def reconstruct_composite(source, results, mappings, settings, exclusions=None, progress=None):
+    check_reconstruction_disk_headroom()
     with _progress_heartbeat(progress) as report:
         result = _reconstruct_composite(source, results, mappings, settings, exclusions, report)
     if progress:
@@ -492,6 +528,7 @@ def _reconstruct_composite(source, results, mappings, settings, exclusions, prog
     source = _reconstruction_source(source, results, names, settings, progress)
     if progress:
         progress(f'Indexing {len(source):,} nearby source coordinates for reconstruction…')
+    check_reconstruction_disk_headroom()
     tree = cKDTree(source)
     # Only unseen / unique / shared matter. Saturate at two instead of
     # allocating four bytes per source localization for an unbounded count.
@@ -524,6 +561,7 @@ def _reconstruct_composite(source, results, mappings, settings, exclusions, prog
     candidates = []
     done = 0
     for species_index, (name, shift, size) in enumerate(zip(names, shifts, sizes), 1):
+        check_reconstruction_disk_headroom()
         label = f'{name} ({species_index}/{len(names)} templates)'
         if progress:
             progress(f'Rendering {label}: {done}/{total} accepted origami')
@@ -562,7 +600,7 @@ def _reconstruct_composite(source, results, mappings, settings, exclusions, prog
         if settings.average_species and counts[name]:
             plane /= counts[name]
         if settings.sigma_nm:
-            plane = gaussian_filter(plane, settings.sigma_nm / settings.pixel_nm, mode='constant')
+            gaussian_filter(plane, settings.sigma_nm / settings.pixel_nm, mode='constant', output=plane)
         brightness = float(mapping.get('brightness', 1.0))
         if progress:
             progress(f'Combining weighted signal and coverage for {label}…')
@@ -579,19 +617,26 @@ def _reconstruct_composite(source, results, mappings, settings, exclusions, prog
                     coordinates = np.column_stack((xs - shift[0], np.full(len(xs), y - shift[1])))
                     blend_plane[row] = section_blend_weights(coordinates, size, layout_margins[species_index - 1])
                 if settings.sigma_nm:
-                    blend_plane = gaussian_filter(blend_plane, settings.sigma_nm / settings.pixel_nm, mode='constant')
+                    gaussian_filter(blend_plane, settings.sigma_nm / settings.pixel_nm, mode='constant', output=blend_plane)
                 blend_total[:, :, channel] += blend_plane
+                del blend_plane
             coverage[:, :, channel] += ((ys[:, None] >= shift[1]) & (ys[:, None] < shift[1] + size[1])
                                         & (xs[None, :] >= shift[0]) & (xs[None, :] < shift[0] + size[0]))
         species.append(dict(template=name, **dict(mapping, brightness=brightness), accepted_origami=counts[name],
                             image_localizations=signal_count, weighted_image_localizations=weighted_signal_count, missing=counts[name] == 0,
                             mirror_all_templates=bool(results[name].get('params', {}).get('mirror_all_templates', False)),
                             mirror_template_y=bool(results[name].get('params', {}).get('mirror_template_y', False))))
+    shared_localizations = int(np.count_nonzero(ownership > 1))
+    # Extraction is complete. Drop its large index and coordinates before
+    # smoothing, orienting and scaling the output rasters.
+    del tree, source, ownership, plane
     if normalize_overlap:
         if progress:
             progress('Normalizing adjacent-section overlap blends…')
         # Preserve the fade at exposed edges while preventing bright overlap seams.
-        density /= np.maximum(blend_total, 1.0)
+        np.maximum(blend_total, 1.0, out=blend_total)
+        density /= blend_total
+        del blend_total
     if settings.global_sigma_nm:
         if progress:
             progress('Smoothing the assembled image…')
@@ -629,7 +674,13 @@ def _reconstruct_composite(source, results, mappings, settings, exclusions, prog
     coverage = _orient_composite_raster(coverage, settings.rotation_deg, settings.mirror_x, settings.mirror_y)
     if progress:
         progress('Scaling RGB preview…')
-    rgb = np.round(np.clip(density / max(reference, 1e-30), 0, 1) * 255).astype(np.uint8)
+    rgb = np.empty(density.shape, dtype=np.uint8)
+    for start in range(0, len(density), 256):
+        scaled = density[start:start + 256] / max(reference, 1e-30)
+        np.clip(scaled, 0, 1, out=scaled)
+        scaled *= 255
+        np.rint(scaled, out=scaled)
+        rgb[start:start + 256] = scaled
     if progress:
         progress('Compiling reconstruction report and overlap totals…')
     return dict(density=density, coverage=coverage, rgb=rgb, report=dict(
@@ -637,7 +688,7 @@ def _reconstruct_composite(source, results, mappings, settings, exclusions, prog
         excluded_templates=[n for n in results if n not in names],
         synthetic_replacements=synthetic_replacements,
         synthetic_replacement_meaning='Excluded sections may be overwritten after smoothing with a fixed percentage of the measured shared display reference (1 density unit if all measured signal is zero). Density and RGB include these synthetic values; coverage and localization counts remain measured. Section orientation and final image orientation still apply.',
-        shared_localizations_excluded=int(np.count_nonzero(ownership > 1)),
+        shared_localizations_excluded=shared_localizations,
         display_reference_density=reference, pre_rotation_origin_nm=lower.tolist(),
         output_pixel_nm=settings.pixel_nm, coordinate_frame='x right, y down; section clockwise rotation then mirrors, rebase section upper-left, decoded shifts, then clockwise display rotation, then horizontal/vertical display mirrors',
         marker_exclusion_meaning='Only outside the normal image rectangle, within the overlap extension: Gaussian transmission 1 - exp(-d^2 / (2*sigma^2)), where d is distance to the nearest excluded site and sigma is exclusion_radius_nm. The normal rectangle is unaffected, including marker centers. With no overlap extension marker exclusion has no effect. Zero sigma disables exclusion. Weighted localization counts are before averaging, smoothing, and brightness.',
@@ -659,6 +710,7 @@ def composite_figure(result):
     axis = figure.add_subplot(111)
     axis.imshow(rgb, origin='upper', interpolation='nearest', aspect='equal',
                 extent=(0, rgb.shape[1] * pixel_nm, rgb.shape[0] * pixel_nm, 0))
+    axis.grid(False, which='both')
     axis.set(xlabel='Display X (nm)', ylabel='Display Y (nm)',
              title='Reconstructed composite')
     return figure

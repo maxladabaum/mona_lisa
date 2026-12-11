@@ -114,6 +114,18 @@ def test_normal_button_does_not_use_applied_filters():
     assert app._correction_worker.call_args.kwargs["selected_index"] is None
 
 
+@pytest.mark.parametrize('busy_attribute', ['active_worker_count', 'analysis_io_busy'])
+@pytest.mark.parametrize('use_filtered', [False, True])
+def test_correction_does_not_start_during_another_operation(busy_attribute, use_filtered):
+    app = app_for_selection()
+    setattr(app, busy_attribute, 1)
+    gui.PaintAnalysisApp.apply_correction(app, use_filtered=use_filtered)
+    app._run_worker.assert_not_called()
+    app._remove_roi_patch.assert_not_called()
+    assert app.roi_nm is not None
+    assert 'Wait for the current operation' in app.status.set.call_args.args[0]
+
+
 @pytest.mark.parametrize("problem", ["linked", "missing", "empty", "method"])
 def test_filtered_button_rejects_unusable_selection_without_clearing_roi(monkeypatch, problem):
     app = app_for_selection("Linked map" if problem == "linked" else "Corrected map")

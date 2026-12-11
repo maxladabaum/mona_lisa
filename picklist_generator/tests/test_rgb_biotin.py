@@ -16,7 +16,7 @@ def test_biotin_inventory_is_collision_free_and_matches_paint_sequences():
     additions, plate = parse_source2(ADDITIONS)
     paint, _ = parse_source2(SHEETS/'PAINT_replace.csv')
     paint = {row['Name']:row for row in paint if row['Name'].startswith('D-Biotin_')}
-    assert plate == 'SourcePlate8[8]'
+    assert plate == 'Book_Ref_20uM[8]'
     assert len(additions) == len(paint) == 8
     rgb_rows, _ = parse_source2(SHEETS/'PAINT_R1_replace.csv')
     assert not {r['Replace Well'] for r in additions} & {r['Replace Well'] for r in rgb_rows}
@@ -73,7 +73,7 @@ def test_every_rgb_run_replaces_originals_with_biotin_at_independent_target(app,
     for run in view.runs:
         pick=run['picklist']
         for row in additions:
-            matches=[t for t in pick if t['Source Plate Name']=='SourcePlate8[8]' and t['Source Well']==row['Well']]
+            matches=[t for t in pick if t['Source Plate Name']=='Book_Ref_20uM[8]' and t['Source Well']==row['Well']]
             assert len(matches)==1
             assert matches[0]['Sample Comments']=='Role: Biotin | ' + row['Sequence']
             assert matches[0]['Transfer Volume']==biotin_target*10
@@ -124,7 +124,7 @@ def test_biotin_target_is_independent_persistent_and_invalidates_runs(app,tmp_pa
         return {(r['Source Plate Name'],r['Source Well']):r['Transfer Volume'] for r in rows}
     original,updated=by_source(before),by_source(after)
     for key,volume in original.items():
-        if key[0]=='SourcePlate8[8]' and key[1] in {f'P{i}' for i in range(17,25)}:
+        if key[0]=='Book_Ref_20uM[8]' and key[1] in {f'P{i}' for i in range(17,25)}:
             assert updated[key]==2*volume
         else:
             assert updated[key]==volume

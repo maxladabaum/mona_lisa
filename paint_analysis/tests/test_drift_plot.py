@@ -90,11 +90,13 @@ def test_gui_correction_cache_restore_and_new_file_refresh_drift_plot(monkeypatc
         info_prompt.assert_called_once()
         assert "drift_plot_window" not in app.__dict__
         for label in ("Picasso RCC", "Picasso AIM; estimated from filtered localizations", "Drift file: drift.csv"):
+            app.development_session_cache_path = Path('previous-correction.h5')
             app.worker_queue.put(("result", ("correction", {
                 "source_path": loaded.path, "locs": raw.copy(), "drift": trace, "label": label,
             })))
             app._poll_worker()
             assert not errors
+            assert app.development_session_cache_path is None
             if "drift_plot_window" not in app.__dict__:
                 button.invoke()
             np.testing.assert_allclose(app.drift_axis.lines[0].get_ydata(), [100, 200, 300])

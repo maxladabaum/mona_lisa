@@ -40,6 +40,49 @@ def test_registry_persistence_collision_release_and_experiment_scope(tmp_path):
     assert [e['action'] for e in registry.state['events']]==['reserve','release']
 
 
+@pytest.mark.parametrize('stored', [False, True])
+def test_unchanged_storage_does_not_copy_registry_history(tmp_path, stored):
+    registry = BarcodeRegistry(tmp_path / 'registry.json')
+    value = entry()
+    registry.reserve([value])
+    records = [value] if stored else []
+    registry.reconcile_storage(records)
+    before = deepcopy(registry.state)
+    # Reconstructed legacy records get a new timestamp on every check.
+    value['created_utc'] = 'newly reconstructed timestamp'
+    with patch('barcode_registry.deepcopy', wraps=deepcopy) as copy, patch.object(registry, 'save') as save:
+        assert registry.reconcile_storage(records) == dict(added=0, updated=0, released=0)
+        assert all(call.args[0] is not registry.state for call in copy.call_args_list)
+        assert all(call.args[0] is not registry.state['events'] for call in copy.call_args_list)
+        save.assert_not_called()
+    assert registry.state == before
+
+
+def test_reconcile_changes_and_failed_save_preserve_history(tmp_path):
+    registry = BarcodeRegistry(tmp_path / 'registry.json')
+    original, removed = entry(id='kept'), entry('010000', id='removed')
+    registry.reserve([original, removed])
+    before = deepcopy(registry.state)
+    updated = dict(original, run_name='Updated run')
+    added = entry('001000', id='added')
+    records = [updated, added]
+    inputs = deepcopy(records)
+    with patch.object(registry, 'save', side_effect=OSError('disk full')):
+        with pytest.raises(OSError, match='disk full'):
+            registry.reconcile_storage(records)
+    assert registry.state == before
+    assert BarcodeRegistry(registry.path).state == before
+    assert registry.reconcile_storage(records) == dict(added=1, updated=1, released=1)
+    assert records == inputs
+    reloaded = BarcodeRegistry(registry.path)
+    assert reloaded.state == registry.state
+    by_id = {value['id']: value for value in reloaded.entries}
+    assert by_id['kept']['run_name'] == 'Updated run'
+    assert by_id['removed']['released']
+    assert not by_id['added']['released']
+    assert reloaded.state['events'][-1]['previous_records'] == [original]
+
+
 def test_schema_renaming_reordering_and_fiducials_cannot_hide_collisions(tmp_path):
     registry=BarcodeRegistry(tmp_path/'r.json');registry.reserve([entry()])
     schema=default_barcode_schema();schema['name']='renamed'

@@ -1,3 +1,4 @@
+import csv
 import json
 from copy import deepcopy
 from unittest.mock import patch
@@ -5,8 +6,26 @@ from unittest.mock import patch
 from PIL import Image
 import pytest
 
-from picklist_core import HINGE_TYPES, parse_source1
+from picklist_core import HINGE_TYPES, PICKLIST_COLUMNS, parse_source1, write_csv
 from picklist_app import SHEET_DIR
+
+
+def test_export_renames_legacy_sources_without_changing_stored_rows(tmp_path):
+    names = ['SourcePlate8[8]', 'SourcePlate7[7]', 'SourcePlate1[1]', 'MK_fold[1]', 'Custom stock']
+    rows = [{'Source Plate Name': name, 'Source Plate Type': '384PP_AQ_BP',
+             'Source Well': 'A01', 'Sample Comments': 'Saved run',
+             'Destination Plate Name': 'SourcePlate8[8]', 'Destination Well': 'B02',
+             'Transfer Volume': 100} for name in names]
+    original = deepcopy(rows)
+    path = tmp_path / 'picklist.csv'
+    write_csv(path, rows, PICKLIST_COLUMNS)
+    with path.open(newline='') as handle:
+        exported = list(csv.DictReader(handle))
+    for row, source, name in zip(exported, original,
+                                 ['Book_Ref_20uM[8]', 'R1_PAINT_20uM[7]', *names[2:]]):
+        assert row == {key: str(name if key == 'Source Plate Name' else value)
+                       for key, value in source.items()}
+    assert rows == original
 
 
 @pytest.mark.parametrize('hinge', HINGE_TYPES)
@@ -15,7 +34,7 @@ def test_dilute_plate_preserves_wells_sequences_and_hinges(hinge):
     dilute, dilute_name = parse_source1(SHEET_DIR / 'book_base_20uM.csv', hinge)
     assert original == dilute
     assert original_name == 'SourcePlate1[1]'
-    assert dilute_name == 'SourcePlate8[8]'
+    assert dilute_name == 'Book_Ref_20uM[8]'
 
 
 def test_independent_rgb_selector_updates_preview_picklist_report_and_saved_choice(tmp_path, monkeypatch):
@@ -55,7 +74,7 @@ def test_independent_rgb_selector_updates_preview_picklist_report_and_saved_choi
             view._prepare()
             assert len(view.runs) == 3
             for run in view.runs:
-                assert {r['Source Plate Name'] for r in run['picklist']} <= {'SourcePlate8[8]', 'SourcePlate7[7]'}
+                assert {r['Source Plate Name'] for r in run['picklist']} <= {'Book_Ref_20uM[8]', 'R1_PAINT_20uM[7]'}
                 assert all(r['Transfer Volume'] == 25 for r in run['picklist'])
                 assert abs(sum(r['Volume_uL'] for r in run['mixing_recipe']) - 20) < 1e-6
             settings = ReportSettings(str(path), 'Stretch', 25, {c:1 for c in view.color_views},10,.5,

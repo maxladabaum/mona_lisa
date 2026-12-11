@@ -9,7 +9,7 @@ Built from `IDT order_06012026_Ref DNA Book_new source plate.xlsx`, using its fo
 | 3 (yellow) | B,D,F,H,J,L,N,P | 01–12 | A01 → B01 |
 | 4 (green) | B,D,F,H,J,L,N,P | 13–24 | A01 → B13 |
 
-The CSV contains the 252 ordered sequences, including 18 balanced rigid hinges and eight updated staples, plus eight D-Biotin additions in P17–P24 (260 inventory entries). Other unordered wells are omitted. The plate is still `SourcePlate8[8]`, with 20 µM stocks. The original-layout LowConc CSV also inventories the same eight additions in its free P17–P24 wells; its existing staples retain their locations.
+The CSV contains the 252 ordered sequences, including 18 balanced rigid hinges and eight updated staples, plus eight D-Biotin additions in P17–P24 (260 inventory entries). Other unordered wells are omitted. The plate is still `Book_Ref_20uM[8]`, with 20 µM stocks. The original-layout LowConc CSV also inventories the same eight additions in its free P17–P24 wells; its existing staples retain their locations.
 
 `Well Position` is the actual interleaved source location. `Original Well Position` is the logical replacement key used by PAINT sheets; it is not necessarily the previous physical location. Existing sequence matches retain their logical keys. Eight newly ordered sequences identify their logical keys in their names (H05, H08, H11, H14, I05, I08, I11, I14). IDT source plate, source well, and previous quadrant well columns retain provenance for the ordered staples. D-Biotin additions use the exact PAINT P1 sequences, including `/5Biosg/`, and have blank IDT provenance.
 

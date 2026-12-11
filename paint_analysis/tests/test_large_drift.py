@@ -5,9 +5,75 @@ import h5py
 import numpy as np
 import pandas as pd
 import numba
+import pytest
 
 from drift_analysis import memory_bounded_aim
 from paint_analysis_gui import _write_cached_dataframe, apply_drift_correction
+
+
+@pytest.mark.parametrize('chunk_rows', [1, 3, 100])
+def test_trace_chunks_preserve_values_dtypes_metadata_and_independence(chunk_rows):
+    from paint_analysis_gui import apply_drift_trace
+    locs = pd.DataFrame({
+        'frame': np.array([3, 0, 2, 1, 3], dtype=np.uint32),
+        'x': np.array([10, 20, 30, 40, 50], dtype=np.float32),
+        'y': np.array([5, 6, 7, 8, 9], dtype=np.float64),
+        'z': np.array([1, 2, 3, 4, 5], dtype=np.int32),
+        'photons': np.array([100, 200, 300, 400, 500], dtype=np.int32),
+    }, index=pd.Index([9, 2, 7, 3, 8], name='localization'))
+    locs.columns.name = 'field'
+    locs.attrs = {'source': {'name': 'raw'}}
+    before = locs.copy(deep=True)
+    drift = pd.DataFrame({'x': [0., .1, .2, .3], 'y': [0., -.1, -.2, -.3], 'z': [0., .5, 1., 1.5]})
+    progress = []
+    corrected = apply_drift_trace(locs, drift, chunk_rows=chunk_rows, progress_callback=progress.append)
+    pd.testing.assert_index_equal(corrected.index, locs.index)
+    pd.testing.assert_index_equal(corrected.columns, locs.columns)
+    for name in locs:
+        assert not np.shares_memory(corrected[name].to_numpy(), locs[name].to_numpy())
+        if name in drift:
+            dtype = locs[name].dtype if name != 'z' else np.float64
+            assert corrected[name].dtype == dtype
+            expected = locs[name].to_numpy(dtype=dtype) - drift[name].to_numpy(dtype=dtype)[locs.frame]
+            np.testing.assert_array_equal(corrected[name], expected)
+        else:
+            pd.testing.assert_series_equal(corrected[name], locs[name])
+    assert progress[-1] == 'Applying drift trace: 100% complete.'
+    corrected.iloc[0, :] = 0
+    corrected.attrs['source']['name'] = 'changed'
+    pd.testing.assert_frame_equal(locs, before)
+    assert locs.attrs['source']['name'] == 'raw'
+
+
+@pytest.mark.parametrize('bad_frame', [-1, 4, np.nan, 1.5, 2 ** 63])
+def test_trace_rejects_invalid_frames_in_later_chunk(bad_frame):
+    from paint_analysis_gui import apply_drift_trace
+    locs = pd.DataFrame({'frame': [0, 1, bad_frame], 'x': [1., 2., 3.], 'y': [4., 5., 6.]})
+    with pytest.raises(ValueError, match='cover all localization frames'):
+        apply_drift_trace(locs, pd.DataFrame({'x': np.zeros(4), 'y': np.zeros(4)}), chunk_rows=2)
+
+
+def test_file_drift_allocates_only_result_columns_plus_bounded_temporaries(tmp_path):
+    import tracemalloc
+    from paint_analysis_gui import apply_drift_file
+    # Fragmented columns reproduce the pandas consolidation seen in the crash.
+    count = 1_000_003
+    locs = pd.DataFrame({'frame': np.arange(count, dtype=np.uint32) % 4})
+    for name in ('x', 'y', 'photons', 'background', 'precision'):
+        locs[name] = np.ones(count, dtype=np.float64)
+    path = tmp_path / 'drift.csv'
+    path.write_text('Frame,x,y\n0,0,0\n1,.1,-.1\n2,.2,-.2\n3,.3,-.3\n')
+    tracemalloc.start()
+    try:
+        corrected, _ = apply_drift_file(locs, [{'Frames': 4, 'Pixelsize': 130.}], path)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    result_bytes = sum(corrected[name].nbytes for name in corrected)
+    # Allow 16 MB for chunk indices, offsets and bookkeeping, independent of
+    # the number of acquisition columns. The old path used multiple full copies.
+    assert peak < result_bytes + 16_000_000, (peak, result_bytes)
+    np.testing.assert_allclose(corrected.x.iloc[-3:], [1., .9, .8])
 
 
 def test_aim_processes_one_shift_at_a_time_without_changing_module():

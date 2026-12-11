@@ -31,7 +31,7 @@ from optimization_regularization import DEFAULT_REGULARIZATION, validate_regular
 from alignment_reconstruction import needs_chunked_alignment, AlignmentCapacityError, AlignmentModel, AlignmentSettings, VALIDATION_SEED
 from rgb_simulation import cached_alignment_model, gaussian_capacity_preview, simulate_alignment
 from brightness_simulation import brightness_cases
-from picklist_core import HINGE_TYPES, PICKLIST_COLUMNS, combine_picklists, parse_vector, write_csv
+from picklist_core import HINGE_TYPES, PICKLIST_COLUMNS, SOURCE_PLATE_ALIASES, combine_picklists, parse_vector, write_csv
 
 
 class RGBImageView(ttk.Frame):
@@ -44,7 +44,7 @@ class RGBImageView(ttk.Frame):
         self.color_views = {color: SimpleNamespace(
             desired_concentration_nm=tk.StringVar(value=str(targets.get(color, 50))),
             path_var=tk.StringVar(value=str(Path(app_dir) / "replacement_sheets" / "PAINT_R1_replace.csv")),
-            plate_name="SourcePlate7[7]", concentration_nm=20000.0,
+            plate_name="R1_PAINT_20uM[7]", concentration_nm=20000.0,
         ) for color in CHANNELS}
         # RGB settings are persisted separately; never inherit the manual-run form.
         self.base_plate_options = dict(app.base_plate_options)
@@ -62,11 +62,15 @@ class RGBImageView(ttk.Frame):
             "sodium": "0,0,0,100", "te_10x": "0,10,0,0",
             "desired_buffer": "1,12,5",
             "replacement_path": str(Path(app_dir) / "replacement_sheets" / "PAINT_R1_replace.csv"),
-            "replacement_plate": "SourcePlate7[7]", "replacement_stock": "20000",
+            "replacement_plate": "R1_PAINT_20uM[7]", "replacement_stock": "20000",
             "biotin_path": str(Path(app_dir) / "replacement_sheets" / "lowconc_D_biotin_additions.csv"),
-            "biotin_plate": "SourcePlate8[8]", "biotin_stock": "20000",
+            "biotin_plate": "Book_Ref_20uM[8]", "biotin_stock": "20000",
         }
         saved = dict(app.config.get("image_run_settings", {}))
+        for key in ("replacement_plate", "biotin_plate"):
+            if key in saved:
+                saved[key] = SOURCE_PLATE_ALIASES.get(saved[key], saved[key])
+                app.config["image_run_settings"][key] = saved[key]
         # Preserve the previous biotin concentration once, then keep it independent.
         saved.setdefault("biotin_target", saved.get("base_target", defaults["base_target"]))
         # Preserve explicitly saved RGB recipe inputs; old transfer/repeat inputs are retired.

@@ -2170,6 +2170,12 @@ def _pick_template_supported_regions(
     # Tolerate the coarse raster and angle quantization, but never fill the
     # interior or grow components across the fiducial separation.
     supported = maximum_filter(active.astype(float), size=3, mode="constant")
+    # Contrast clips at 1 for display/thresholding. In a noisy ROI its reference
+    # can be low enough that faint tails and bright fiducials all saturate;
+    # ranking those plateaus then picks arbitrary positions and rotations.
+    # Keep density information for pose ranking, with logarithmic compression
+    # so a single unusually bright site does not dominate the shared pattern.
+    pose_density = np.log1p(density)
     best_score = np.full(contrast.shape, -np.inf)
     best_angle = np.zeros(contrast.shape)
     radius_bins = int(np.ceil(np.max(np.linalg.norm(sites, axis=1)) / bin_size_nm)) + 1
@@ -2187,7 +2193,7 @@ def _pick_template_supported_regions(
         np.add.at(kernel, (offsets[:, 0] + radius_bins, offsets[:, 1] + radius_bins), 1.0 / len(sites))
         kernel = kernel[::-1, ::-1]
         coverage = fftconvolve(supported, kernel, mode="same")
-        score = fftconvolve(contrast, kernel, mode="same")
+        score = fftconvolve(pose_density, kernel, mode="same")
         # Require support at a majority of the fiducials, preventing one
         # isolated bright end from becoming a complete candidate.
         score[coverage < 0.7] = -np.inf

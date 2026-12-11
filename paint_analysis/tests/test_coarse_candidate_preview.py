@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.backend_bases import MouseEvent
 from matplotlib.figure import Figure
@@ -9,6 +10,51 @@ from scipy.spatial import cKDTree
 
 from coarse_candidate_preview import CoarseCandidatePreview
 from origami_analysis import pick_origami_candidates
+
+
+@pytest.mark.parametrize('angle', [0., .6, 1.4])
+def test_coarse_pose_tracks_bright_fiducials_when_background_saturates_contrast(angle):
+    # Paired fiducials at the two ends, matching the asymmetric 8-bit layout.
+    # Background creates many weak local peaks, lowering auto contrast until
+    # the broad tails saturate along with the actual fiducial centers.
+    template = np.array([[-59.45, -2.55], [-59.45, 2.55],
+                         [59.45, -17.85], [59.45, -12.75],
+                         [59.45, 12.75], [59.45, 17.85]])
+    rotation = np.array([[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]])
+    expected = template @ rotation.T + [200., 200.]
+    rng = np.random.default_rng(45)
+    points = np.vstack([rng.normal(site, 4., (300, 2)) for site in expected]
+                       + [rng.uniform(0., 400., (1000, 2))])
+    poses = []
+    candidates = pick_origami_candidates(
+        points, bin_size_nm=3., connect_distance_nm=10., density_threshold=.9,
+        minimum_points=200, candidate_template_points_nm=template,
+        candidate_pose_output=poses)
+    assert len(poses) == len(candidates[0]) == 1
+    recovered = poses[0]['template_points_nm']
+    # Test both directions: no fiducial may be replaced by a tail or duplicate.
+    assert cKDTree(expected).query(recovered)[0].max() < 4.
+    assert cKDTree(recovered).query(expected)[0].max() < 4.
+
+
+def test_template_pose_cache_invalidates_old_contrast_scoring(monkeypatch):
+    from unittest.mock import Mock
+    from paint_analysis_gui import PaintAnalysisApp
+    app = SimpleNamespace(
+        origami_source_candidate_fingerprint='same-source',
+        origami_source_points_nm=np.zeros((5, 2)),
+        _origami_candidate_template_points=Mock(return_value=np.array([[0., 0.], [120., 0.]])),
+    )
+    for name, value in (('pick_bin_nm', 3.), ('connect_distance_nm', 10.),
+                        ('signal_gap_nm', 10.), ('min_density_contrast', .9), ('min_points', 200)):
+        setattr(app, 'origami_' + name, Mock(get=Mock(return_value=value)))
+    monkeypatch.setattr(PaintAnalysisApp, '_origami_candidate_dark_groups', lambda self: ())
+    signature = PaintAnalysisApp._origami_candidate_stage_signature(app)
+    assert signature[6] != 'same-source'
+    assert PaintAnalysisApp._origami_candidate_stage_signature(app) == signature
+    assert app.origami_source_candidate_fingerprint == 'same-source'
+    app._origami_candidate_template_points.return_value = None
+    assert PaintAnalysisApp._origami_candidate_stage_signature(app)[6] == 'same-source'
 
 
 def detected_candidates():

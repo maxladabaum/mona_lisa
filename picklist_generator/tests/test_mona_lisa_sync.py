@@ -40,12 +40,12 @@ def test_pdf_and_similarity_settings_keep_rgb_multiplier_semantics(tmp_path):
 
 def test_low_concentration_rgb_preserves_molar_splits_and_accounts_for_capacity():
     item = designs(solid((128, 128, 128)))[0]
-    sources = {color: (SHEETS / "PAINT_R1_replace.csv", "SourcePlate7[7]") for color in CHANNELS}
+    sources = {color: (SHEETS / "PAINT_R1_replace.csv", "R1_PAINT_20uM[7]") for color in CHANNELS}
     standard = prepare_runs([item], SHEETS / "book_base.csv", sources, all_384_wells(), SETTINGS, MIXING)[0]
     dilute = prepare_runs([item], SHEETS / "book_base.csv", sources, all_384_wells(), SETTINGS, MIXING,
                           source_concentrations_nm={color: 20000 for color in CHANNELS})[0]
     for old, new in zip(standard['picklist'], dilute['picklist']):
-        ratio = 10 if old['Source Plate Name'] == 'SourcePlate7[7]' else 1
+        ratio = 10 if old['Source Plate Name'] == 'R1_PAINT_20uM[7]' else 1
         assert new['Transfer Volume'] == ratio * old['Transfer Volume']
         assert new['Source Well'] == old['Source Well']
     assert len(dilute['destination_wells']) > len(standard['destination_wells'])
@@ -74,7 +74,7 @@ def test_rgb_gui_prepares_from_low_concentration_color_plate(tmp_path, monkeypat
             view._prepare()
             error.assert_not_called()
         assert len(view.runs) == 1
-        rows = [r for r in view.runs[0]['picklist'] if r['Source Plate Name'] == 'SourcePlate7[7]']
+        rows = [r for r in view.runs[0]['picklist'] if r['Source Plate Name'] == 'R1_PAINT_20uM[7]']
         assert rows
         # 25 nL original-stock equivalent, 10× stock dilution.
         assert all(r['Transfer Volume'] == 250 for r in rows)

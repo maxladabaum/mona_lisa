@@ -43,5 +43,6 @@ def show_analysis_error(
     close = ttk.Button(buttons, text="Close", command=dialog.destroy)
     close.pack(side="right")
     dialog.bind("<Escape>", lambda _event: dialog.destroy())
+    dialog.bind("<Return>", lambda _event: dialog.destroy())
     close.focus_set()
     return dialog

@@ -105,8 +105,8 @@ def test_ui_canvas_picklists_reports_and_reload(tmp_path, monkeypatch):
             base_rows, _ = parse_source1(picklist_app.SHEET_DIR/'book_base_20uM.csv', app._selected_hinge_type())
             base_lookup = {r['Replacement Well']: r['Well'] for r in base_rows}
             for run in view.runs:
-                replacement_wells = {r['Source Well'] for r in run['picklist'] if r['Source Plate Name']=='SourcePlate7[7]'}
-                base_wells = {r['Source Well'] for r in run['picklist'] if r['Source Plate Name']=='SourcePlate8[8]'}
+                replacement_wells = {r['Source Well'] for r in run['picklist'] if r['Source Plate Name']=='R1_PAINT_20uM[7]'}
+                base_wells = {r['Source Well'] for r in run['picklist'] if r['Source Plate Name']=='Book_Ref_20uM[8]'}
                 assert not replacement_wells & {r['Well'] for r in excluded}
                 assert {base_lookup[r['Replace Well']] for r in excluded} <= base_wells
             settings = ReportSettings(str(path),'Stretch',25,{c:1 for c in CHANNELS},10,.5,**view._concentration_options())

@@ -76,6 +76,6 @@ def test_rgb_and_manual_runs_persist_and_export_together(tmp_path, monkeypatch):
         assert len(image_manifest['runs']) == 3
         assert {r['id'] for r in image_manifest['runs']} == {r['id'] for r in rgb_items}
         assert (output / 'alignment_templates/manifest.json').is_file()
-        assert {r['Source Plate Name'] for r in rows}=={'SourcePlate1[1]','SourcePlate7[7]','SourcePlate8[8]'}
+        assert {r['Source Plate Name'] for r in rows}=={'SourcePlate1[1]','R1_PAINT_20uM[7]','Book_Ref_20uM[8]'}
     finally:
         app.destroy()

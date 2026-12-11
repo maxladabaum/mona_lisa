@@ -53,7 +53,7 @@ def test_targets_ignore_legacy_excess_and_quantize_molar_fractions():
 
 def test_picklists_match_concentration_aware_site_volumes():
     from picklist_core import parse_source2
-    sources = {c: (SHEETS/'PAINT_R1_replace.csv','SourcePlate7[7]') for c in CHANNELS}
+    sources = {c: (SHEETS/'PAINT_R1_replace.csv','R1_PAINT_20uM[7]') for c in CHANNELS}
     rows, _ = parse_source2(SHEETS/'PAINT_R1_replace.csv')
     wells = {r['Name']: r['Well'].upper() for r in rows}
     designs = assignments()[::16]
@@ -61,7 +61,7 @@ def test_picklists_match_concentration_aware_site_volumes():
                         source_concentrations_nm=STOCKS)
     for design, run in zip(designs, runs):
         volumes = {r['Source Well']: r['Transfer Volume'] for r in run['picklist']
-                   if r['Source Plate Name']=='SourcePlate7[7]'}
+                   if r['Source Plate Name']=='R1_PAINT_20uM[7]'}
         for site in design['image_sites']:
             assert volumes.get(wells[site['name']],0) == site['replacement_nl']
     changed = deepcopy(MIXING)

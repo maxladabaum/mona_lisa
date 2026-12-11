@@ -23,7 +23,7 @@ def test_manual_targets_use_final_volume_and_independent_increment(app,volume,ba
     total=sum(row['Transfer Volume'] for row in app.last_picklist)/1000
     assert app.last_mix[0]['Volume_uL']==pytest.approx(total)
     # I5 is H09-03 PAINT; at 20 nM site target and 25% replacement it contributes 5 nM.
-    paint=next(row for row in app.last_picklist if row['Source Plate Name']=='SourcePlate7[7]')
+    paint=next(row for row in app.last_picklist if row['Source Plate Name']=='R1_PAINT_20uM[7]')
     assert paint['Transfer Volume']==pytest.approx(volume/4)
     assert paint['Transfer Volume']*20000/(volume*1000)==pytest.approx(5)
     assert all(valid_transfer(row['Transfer Volume'],25,25) for row in app.last_picklist)

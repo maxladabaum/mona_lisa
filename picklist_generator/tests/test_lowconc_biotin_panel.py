@@ -9,14 +9,14 @@ def test_lowconc_biotin_panel_routes_to_base_stock_and_checks_clashes(app):
     assert len(biotin_names) == 8
     assert all(view.selectable[name] for name in biotin_names)
     assert view.sheet_path_entry.get().endswith('/PAINT_R1_replace.csv')
-    assert view.source_plate_label.get() == 'SourcePlate7[7]'
+    assert view.source_plate_label.get() == 'R1_PAINT_20uM[7]'
     view.panel_var.set('D-Biotin'); view._show_panel()
     assert view.sheet_path_entry.get().endswith('/lowconc_D_biotin_additions.csv')
-    assert view.source_plate_label.get() == 'SourcePlate8[8]'
+    assert view.source_plate_label.get() == 'Book_Ref_20uM[8]'
     assert str(view.sheet_path_entry['state']) == 'readonly'
     view.panel_var.set('U-Apt R1'); view._show_panel()
     assert view.sheet_path_entry.get().endswith('/PAINT_R1_replace.csv')
-    assert view.source_plate_label.get() == 'SourcePlate7[7]'
+    assert view.source_plate_label.get() == 'R1_PAINT_20uM[7]'
     view.panel_var.set('D-Biotin'); view._show_panel()
     for name in biotin_names:
         view.variables[name].set(True)
@@ -28,11 +28,11 @@ def test_lowconc_biotin_panel_routes_to_base_stock_and_checks_clashes(app):
     with patch('picklist_app.messagebox.showerror') as error:
         app.generate(Mock(), Mock())
         error.assert_not_called()
-    biotin = [row for row in app.last_picklist if row['Source Plate Name'] == 'SourcePlate8[8]']
+    biotin = [row for row in app.last_picklist if row['Source Plate Name'] == 'Book_Ref_20uM[8]']
     assert {row['Source Well'] for row in biotin} == {f'P{i}' for i in range(17,25)}
     assert {row['Source Well']: row['Transfer Volume'] for row in biotin} == {
         f'P{i}': (500 if i == 17 else 125) for i in range(17,25)}
-    assert any(row['Source Plate Name'] == 'SourcePlate7[7]' for row in app.last_picklist)
+    assert any(row['Source Plate Name'] == 'R1_PAINT_20uM[7]' for row in app.last_picklist)
     assert not any(row['Source Plate Name'] == 'SourcePlate5[5]' for row in app.last_picklist)
     assert any(panel['label'] == 'D-Biotin' for panel in app.last_selection_panels)
     p1 = next(v for v in app.set_views if v.title == 'PAINT P1')

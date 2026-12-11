@@ -73,7 +73,7 @@ def test_load_save_picklists_reports_invalid_file_and_reload(tmp_path, monkeypat
             source_rows, _ = parse_source2(picklist_app.SHEET_DIR/'PAINT_R1_replace.csv')
             wells = {r['Name']: r['Well'] for r in source_rows}
             red = next(r for r in view.runs if r['image_design']['color']=='R1 R')
-            replacement_wells = {r['Source Well'] for r in red['picklist'] if r['Source Plate Name']=='SourcePlate7[7]'}
+            replacement_wells = {r['Source Well'] for r in red['picklist'] if r['Source Plate Name']=='R1_PAINT_20uM[7]'}
             assert {wells[site_name(row,'12')] for row in ['H01','H03','H05']} <= replacement_wells
             assert not {wells[site_name(*site)] for site in BIT_SITES[0]} & replacement_wells
             assert view.snapshot['barcode_schema'] == moved_schema()

@@ -1,12 +1,14 @@
 """Independent reconstruction editor attached to the PAINT Origami tab."""
 from crash_tracking import record as record_diagnostic
 from dataclasses import asdict
+import gc
 import json
 import queue
 import threading
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
+from error_dialog import show_analysis_error
 
 import numpy as np
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
@@ -18,6 +20,7 @@ from binary_occupancy import (MODES, OccupancySettings, reconstruct_occupancy, e
 from reconstruction_analysis import load_reconstruction_from_analysis
 from composite_session import REGION_KEYS, save_reconstruction_session, load_reconstruction_session
 from origami_composite import image_region_weights, image_region_preview_points, RegionPreviewCancelled, _progress_heartbeat, CompositeSettings, encoding_codebook, reconstruct_composite, export_composite, reconstruction_mapping_issues, reorient_composite, saved_rgb_batch_mapping, image_region_defaults
+from origami_composite import check_reconstruction_disk_headroom
 
 
 class CompositeWindow(tk.Toplevel):
@@ -66,7 +69,7 @@ class CompositeWindow(tk.Toplevel):
         controls = ttk.Frame(self.page, padding=8)
         controls.pack(fill='x')
         for label, command in [('Load barcode templates…', self.load_templates),
-                               ('Load saved RGB picklist batch…', self.load_picklist_batch),
+                               ('Load manifest', self.load_picklist_batch),
                                ('Load image encoding settings…', self.load_encoding),
                                ('Load mappings…', self.load_mappings), ('Save mappings…', self.save_mappings)]:
             ttk.Button(controls, text=label, command=command).pack(side='left', padx=3)
@@ -345,18 +348,23 @@ class CompositeWindow(tk.Toplevel):
         issues = reconstruction_mapping_issues(self.rows, mappings)
         names = list(dict.fromkeys(name for name, _ in issues))
         text = f'{len(self.rows)} templates · {included} included'
-        text += (' · Needs attention: ' + ', '.join(names)) if names else ' · All included mappings are ready'
+        text += (f' · {len(names)} templates need mapping attention') if names else ' · All included mappings are ready'
         self.mapping_summary.set(text)
 
     def show_mapping_issues(self, issues):
+        if not issues:
+            return
         message = '\n'.join(f'Template "{name}": {reason}' for name, reason in issues)
-        self.status.set('Check barcode mappings: ' + '; '.join(dict.fromkeys(name for name, _ in issues)))
+        count = len({name for name, _ in issues})
+        summary = (f'Check barcode mappings: {count} template(s) need attention. '
+                   'Load a saved RGB picklist batch to fill mappings, or correct the listed rows.')
+        self.status.set(summary)
         widget = self.row_widgets.get(issues[0][0])
         if widget is not None:
             self.table.update_idletasks()
             self.table_canvas.yview_moveto(max(0, widget.winfo_y()-5) / max(1, self.table.winfo_reqheight()))
             widget.focus_set()
-        messagebox.showerror('Incomplete barcode mappings', message, parent=self)
+        return show_analysis_error(self, summary, message, title='Incomplete barcode mappings')
 
     def apply_code(self, name, only_if_new=False):
         row = self.rows[name]
@@ -468,7 +476,7 @@ class CompositeWindow(tk.Toplevel):
         self.status.set('Templates loaded. Run Steps 1–4 in the Origami tab before reconstruction.')
 
     def load_picklist_batch(self):
-        path = filedialog.askopenfilename(parent=self, title='Load saved RGB picklist batch (image_manifest.json)', filetypes=[('RGB batch manifest', '*.json')])
+        path = filedialog.askopenfilename(parent=self, title='Load manifest (image_manifest.json)', filetypes=[('RGB batch manifest', '*.json')])
         if not path:
             return
         try:
@@ -746,8 +754,15 @@ class CompositeWindow(tk.Toplevel):
             unclassified_count = int(self.data_owner.origami_multi_template_unclassified_count)
             source_path = str(self.data_owner.origami_loaded_source_path)
             self.data_owner.origami_composite_configuration = configuration
+            check_reconstruction_disk_headroom()
             self.busy = True
             self.result = None
+            self.result_inputs = None
+            self.figure.clear()
+            self.canvas.draw_idle()
+            # Matplotlib axes contain cycles; release old preview arrays before
+            # starting another allocation-heavy reconstruction worker.
+            gc.collect()
             self.status.set('Extracting image-side localizations from accepted origami…')
             def work():
                 try:
@@ -912,6 +927,7 @@ class CompositeWindow(tk.Toplevel):
             image[:, :, channel] = self.result['rgb'][:, :, channel]
         px = self.result['report']['output_pixel_nm']
         ax.imshow(image, origin='upper', extent=(0, image.shape[1] * px, image.shape[0] * px, 0))
+        ax.grid(False, which='both')
         ax.set(xlabel='Display X (nm)', ylabel='Display Y (nm)', title=mode + (' · extraction-region coverage' if mode == 'Coverage' else ' · shared RGB brightness scale'))
         self.canvas.draw_idle()
 

@@ -64,7 +64,7 @@ def test_requested_concentrations_and_volume_reach_actual_picklist_and_recipe(ap
         replacement = replacement_lookup[site_name(site['row'],site['column'])]
         assert site['replacement_fraction'] == .5
         original_nl = transfers[base_plate,base_lookup[replacement['Replace Well']]]
-        replacement_nl = transfers['SourcePlate7[7]',replacement['Well']]
+        replacement_nl = transfers['R1_PAINT_20uM[7]',replacement['Well']]
         assert original_nl * 200000 / 200000 == pytest.approx(25)
         assert replacement_nl * 20000 / 200000 == pytest.approx(25)
         recipe = run['mixing_recipe']

@@ -144,8 +144,8 @@ def test_200um_conversion_preserves_dna_buffer_and_final_volume():
 
 
 @pytest.mark.parametrize('filename,source_plate,source_well,stock_plate', [
-    ('lowconc_D_biotin_additions.csv', 'SourcePlate8[8]', 'P17', 'SourcePlate5[5]'),
-    ('PAINT_R1_replace.csv', 'SourcePlate7[7]', 'B02', 'SourcePlate6[6]'),
+    ('lowconc_D_biotin_additions.csv', 'Book_Ref_20uM[8]', 'P17', 'SourcePlate5[5]'),
+    ('PAINT_R1_replace.csv', 'R1_PAINT_20uM[7]', 'B02', 'SourcePlate6[6]'),
 ])
 def test_known_200um_stock_wells(filename, source_plate, source_well, stock_plate):
     original = run()

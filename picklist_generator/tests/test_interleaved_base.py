@@ -35,12 +35,12 @@ def test_mapping_and_logical_keys():
 
 def test_all_paint_replacements_use_relocated_originals():
     base, plate = parse_source1(PATH, 'balanced_rigid')
-    assert plate == 'SourcePlate8[8]'
+    assert plate == 'Book_Ref_20uM[8]'
     physical = {r['Replacement Well']: r['Well'] for r in base}
     replacements, _ = parse_source2(SHEETS / 'PAINT_R1_replace.csv')
     for r in replacements:
         selection = ReplacementSelection(SHEETS / 'PAINT_R1_replace.csv', [r['Name']],
-            'SourcePlate7[7]', desired_concentration_nm=25,
+            'R1_PAINT_20uM[7]', desired_concentration_nm=25,
             concentration_nm=20000, replacement_fraction=.5)
         picklist = generate_picklist(PATH, [selection], ['A01','A02','A03'],
             transfer_volume_nl=50, base_concentration_nm=20000,
@@ -49,7 +49,7 @@ def test_all_paint_replacements_use_relocated_originals():
                     and p['Source Well']==physical[r['Replace Well'].upper()]]
         assert sum(p['Transfer Volume'] for p in original) == 25
         assert sum(p['Transfer Volume'] for p in picklist
-                   if p['Source Plate Name']=='SourcePlate7[7]') == 25
+                   if p['Source Plate Name']=='R1_PAINT_20uM[7]') == 25
 
 
 def test_selector_uses_interleaved_plate_and_ordered_hinges(tmp_path, monkeypatch):
