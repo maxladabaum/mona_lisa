@@ -151,13 +151,15 @@ def test_gui_restores_saved_mappings_and_locks_region(tmp_path):
     config = owner.origami_composite_configuration
     from binary_occupancy import MODES
     restored_occupancy = []
-    window = SimpleNamespace(reconstruction_owner=owner, reconstruction_mode=Variable(MODES[2]),
+    window = SimpleNamespace(reconstruction_owner=owner, data_owner=owner, reconstruction_mode=Variable(MODES[2]),
                              apply_occupancy_settings=restored_occupancy.append,
                              variables={key: Variable(0) for key in asdict(settings())
-                                        if key not in ('average_species', 'mirror_x', 'mirror_y', 'normalize_overlap')},
-                             average=Variable(False), normalize_overlap=Variable(False), mirror_x=Variable(False), mirror_y=Variable(False),
+                                        if key not in ('average_species', 'mirror_x', 'mirror_y', 'normalize_overlap', 'bootstrap_count', 'bootstrap_seed', 'fiducial_normalization', 'fiducial_radius_nm')},
+                             bootstrap_enabled=Variable(False), bootstrap_count=Variable(250), bootstrap_seed=Variable(0),
+                             normalization=Variable('sum'), fiducial_radius=Variable(3),
+                             normalize_overlap=Variable(False), mirror_x=Variable(False), mirror_y=Variable(False),
                              rows={'red': {key: Variable(None) for key in config['mappings']['red']}},
-                             refresh_templates=lambda: None, status=Variable(''))
+                             refresh_templates=lambda: None, sort_mapping_rows=lambda: None, status=Variable(''))
     states = []
     window.region_widgets = {key: SimpleNamespace(configure=lambda **kwargs: states.append(kwargs['state'])) for key in REGION_KEYS}
     apply = window_method('apply_configuration', dict(CompositeSettings=CompositeSettings, REGION_KEYS=REGION_KEYS, MODES=MODES))
@@ -184,6 +186,7 @@ def test_gui_open_session_applies_mappings_without_replacing_full_analysis(tmp_p
     full_analysis = SimpleNamespace(origami_multi_template_results={'original': object()})
     original_results = full_analysis.origami_multi_template_results
     window = SimpleNamespace(owner=full_analysis, reconstruction_owner=None, busy=True,
+                             analysis_pool=None, restore_analysis_sources=lambda specs: None,
                              result=object(), result_inputs=object(), events=queue.Queue(),
                              status=Variable(''), after=lambda *args: 'timer', poll=lambda: None,
                              update_idletasks=lambda: None, finish_session_dialog=lambda: None)

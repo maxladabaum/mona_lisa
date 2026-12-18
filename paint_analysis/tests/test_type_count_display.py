@@ -8,6 +8,83 @@ from matplotlib.backends.backend_agg import FigureCanvasAgg
 from paint_analysis_gui import PaintAnalysisApp
 
 
+class Value:
+    def __init__(self, value):
+        self.value = value
+
+    def get(self):
+        return self.value
+
+    def set(self, value):
+        self.value = value
+
+
+def test_all_types_overview_preserves_every_bar_and_zoom_reveals_details():
+    figure = Figure(figsize=(10, 7))
+    names = [f'design_{i:04d}_code_{i:03d}' for i in range(240)]
+    counts = dict(zip(names, range(240)))
+    app = SimpleNamespace(
+        origami_multi_template_results={n: {'params': {
+            'classification_raw_template_probabilities': [float(i) + .5]}}
+            for i, n in enumerate(names)},
+        origami_multi_template_counts=counts,
+        origami_multi_template_unclassified_count=17,
+        origami_type_counts_show_all=Value(True),
+        origami_type_count_page=Value(8), origami_type_count_page_label=Value(''),
+        origami_type_count_order=list(reversed(names)),
+        origami_figure=figure, origami_canvas=FigureCanvasAgg(figure), origami_toolbar=Mock(),
+        _configure_origami_navigation_controls=Mock(), notebook=Mock(), status=Mock())
+    PaintAnalysisApp._plot_origami_type_counts(app)
+    app.origami_canvas.draw()
+    axis = figure.axes[0]
+    assert len(axis.patches) == 241
+    assert [b.get_height() for b in axis.patches] == list(reversed(range(240))) + [17]
+    assert len(axis.collections[0].get_offsets()) == 240
+    np.testing.assert_allclose(axis.collections[0].get_offsets()[0], [239, .5])
+    assert app.origami_type_count_page.get() == app.origami_type_count_page_count == 1
+    assert 'All 240 types' in app.origami_type_count_page_label.get()
+    assert len(axis.get_xticks()) <= 12
+    assert not any(a.get_visible() for a in axis.texts)
+    assert names[-1] in axis.format_coord(0, 100)
+    assert '239 origami' in axis.format_coord(0, 100)
+    assert 'Σp=239.50' in axis.format_coord(0, 100)
+    assert axis.format_coord(240, 10) == 'Unclassified: 17 origami'
+    axis.set_xlim(19.5, 24.5)
+    app.origami_canvas.draw()
+    assert list(axis.get_xticks()) == [20, 21, 22, 23, 24]
+    assert [i for i, a in enumerate(axis.texts) if a.get_visible()] == [20, 21, 22, 23, 24]
+    assert names[219].replace('_', '') == axis.get_xticklabels()[0].get_text().replace('\n', '').replace('_', '')
+    axis.set_xlim(300, 310)  # Panning outside the data is safe.
+    assert len(axis.get_xticks()) == 0
+    app.origami_type_counts_show_all.set(False)
+    PaintAnalysisApp._plot_origami_type_counts(app)
+    assert app.origami_type_count_page_count > 1
+    assert len(figure.axes[0].patches) <= 12
+
+
+def test_all_types_option_saved_and_restored(tmp_path):
+    import tkinter as tk
+    from test_classification_design import app_with_manifest
+    from test_analysis_session import fixture
+    from analysis_session import save_analysis_session, load_analysis_session
+    old_root = tk._default_root
+    try:
+        live = app_with_manifest()
+        live.origami_template_result_view.set('All templates')
+        live.origami_plot_option.set('Origami type counts')
+        live.origami_type_counts_show_all.set(True)
+        path = tmp_path / 'overview.paintanalysis'
+        save_analysis_session(path, live._capture_origami_analysis())
+        payload = load_analysis_session(path, live._analysis_record_types())
+        live.origami_type_counts_show_all.set(False)
+        live._install_origami_analysis(payload, render=False)
+        assert live.origami_type_counts_show_all.get()
+        live._install_origami_analysis(fixture(), render=False)
+        assert not live.origami_type_counts_show_all.get()
+    finally:
+        tk._default_root = old_root
+
+
 def test_custom_order_keeps_counts_markers_colors_and_labels_together():
     figure = Figure(figsize=(9, 5))
     canvas = FigureCanvasAgg(figure)

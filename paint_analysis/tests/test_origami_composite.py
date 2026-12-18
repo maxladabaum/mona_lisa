@@ -58,12 +58,12 @@ def test_rgb_shifts_mean_and_missing_species():
     assert summed['density'][:, :, 0].sum() == 2
 
 
-def test_inner_markers_preserved_but_ambiguous_overlapping_signal_excluded():
+def test_inner_markers_and_ambiguous_overlapping_signal_excluded():
     source = np.array([[4.5, 3.5], [6.5, 1.5]])
     results = dict(a=payload([footprint()]))
     excluded = reconstruct_composite(source, results, dict(a=mapping()), replace(settings(), exclusion_radius_nm=.2),
                                      dict(a=[[4.5, 3.5]]))
-    assert excluded['density'].sum() == 2
+    assert excluded['density'].sum() == pytest.approx(1)
     overlap = reconstruct_composite(source, dict(a=payload([footprint(), footprint()])), dict(a=mapping()), settings())
     assert overlap['density'].sum() == 0
     assert overlap['report']['shared_localizations_excluded'] == 2
@@ -305,6 +305,48 @@ def test_saved_rgb_batch_maps_names_and_geometry():
     assert mapped['design_0001_code_048']==mappings['red']
 
 
+@pytest.mark.parametrize('name', ['design_0240_code_069', 'design_240_code_69'])
+def test_saved_rgb_batch_matches_barcode_independent_of_export_order(name):
+    from origami_composite import saved_rgb_batch_mapping
+    document, grid = batch_fixture()
+    document['designs'][0]['bits'] = [0, 1, 0, 0, 0, 1, 0, 1]
+    document['designs'][0]['x_shift_nm'] = 247.5
+    document['designs'][0]['y_shift_nm'] = 285.6
+    names = [name, 'design_0001_code_070', 'control_code_069',
+             'design_0240_code_069_backup']
+    _, _, mappings, _ = saved_rgb_batch_mapping(document, names, grid, {})
+    assert set(mappings) == {name}
+    assert mappings[name]['include'] is True
+    assert mappings[name]['code'] == '01000101'
+    assert mappings[name]['color'] == 'Red'
+    assert mappings[name]['x_shift_nm'] == 247.5
+    assert mappings[name]['y_shift_nm'] == 285.6
+
+
+def test_saved_rgb_batch_reordered_designs_keep_barcode_placements():
+    from origami_composite import saved_rgb_batch_mapping
+    document, grid = batch_fixture()
+    red = document['designs'][0]
+    green = dict(red, name='green', bits=[0, 0, 0, 0, 1, 1],
+                 color='R1 G', x_shift_nm=0, y_shift_nm=0)
+    document['designs'] = [green, red]
+    _, _, mappings, _ = saved_rgb_batch_mapping(
+        document, ['design_0001_code_048', 'design_0002_code_003'], grid, {})
+    assert mappings['design_0001_code_048']['color'] == 'Red'
+    assert mappings['design_0001_code_048']['x_shift_nm'] == 49.5
+    assert mappings['design_0002_code_003']['color'] == 'Green'
+    assert mappings['design_0002_code_003']['x_shift_nm'] == 0
+
+
+def test_saved_rgb_batch_rejects_ambiguous_numeric_barcode():
+    from origami_composite import saved_rgb_batch_mapping
+    document, grid = batch_fixture()
+    document['designs'].append(dict(document['designs'][0], name='other',
+                                   bits=[0, 0, 1, 1, 0, 0, 0, 0]))
+    with pytest.raises(ValueError, match='Ambiguous saved barcode'):
+        saved_rgb_batch_mapping(document, ['design_0240_code_048'], grid, {})
+
+
 def test_saved_rgb_batch_rejects_duplicates_and_incompatible_geometry():
     from origami_composite import saved_rgb_batch_mapping
     document,grid=batch_fixture()
@@ -459,6 +501,19 @@ def test_build_progress_covers_preparation_rendering_and_finalization():
     positions = [next(i for i, message in enumerate(messages) if stage in message) for stage in stages]
     assert positions == sorted(positions)
     assert messages[-1] == 'Composite reconstruction complete.'
+    assert 'Assembling nearby source coordinates: 0/1 (0%)' in messages
+    assert 'Assembling nearby source coordinates: 1/1 (100%)' in messages
+
+
+def test_source_assembly_can_be_cancelled_before_reading_selected_chunks():
+    from origami_composite import _reconstruction_source
+    from threshold_sweep import SweepCancelled
+    def progress(text):
+        if text.startswith('Assembling nearby source coordinates:'):
+            raise SweepCancelled()
+    with pytest.raises(SweepCancelled):
+        _reconstruction_source(np.array([[4.5, 3.5]]), dict(a=payload([footprint()])),
+                               ['a'], settings(), progress=progress)
 
 
 @pytest.mark.parametrize('fail', [False, True])
@@ -580,15 +635,16 @@ def test_gaussian_marker_transmission_and_disabled_exclusion():
     assert marker_exclusion_weights([[1, 0]], [[0, 0], [2, 0]], 1)[0] == pytest.approx(expected[1])
 
 
-def test_inner_rectangle_ignores_markers_in_aligned_frame_and_report():
+@pytest.mark.parametrize('sigma', [0, 1])
+def test_inner_rectangle_excludes_markers_in_aligned_frame_and_report(sigma):
     local = np.array([[4.5, 3.5], [5.5, 3.5], [6.5, 3.5], [7.5, 3.5]])
     theta = np.deg2rad(73)
     rotation = np.array([[np.cos(theta), -np.sin(theta)], [np.sin(theta), np.cos(theta)]])
     source = local @ rotation.T + [200, 100]
-    cfg = replace(settings(), exclusion_radius_nm=1)
+    cfg = replace(settings(), exclusion_radius_nm=sigma)
     result = reconstruct_composite(source, dict(a=payload([footprint((200, 100), 73)])),
                                    dict(a=mapping()), cfg, dict(a=[[4.5, 3.5]]))
-    expected = np.ones(4)
+    expected = 1 - np.exp(-.5 * np.arange(4.) ** 2) if sigma else np.ones(4)
     np.testing.assert_allclose(result['density'][0, :, 0], expected, atol=1e-13)
     assert result['report']['species'][0]['weighted_image_localizations'] == pytest.approx(expected.sum())
     assert result['report']['candidates'][0]['weighted_image_localizations'] == pytest.approx(expected.sum())
@@ -673,12 +729,12 @@ def test_overlap_default_adds_weighted_signals_without_normalizing():
 
 
 @pytest.mark.parametrize('angle', [0, 73])
-def test_marker_exclusion_only_affects_overlap_localizations(angle):
+def test_marker_exclusion_affects_inner_and_overlap_localizations(angle):
     from origami_composite import image_region_weights
     cfg = replace(settings(), blend_height_nm=10, exclusion_radius_nm=1)
     local = np.array([[4.5, 3.5], [5.5, 5.5], [6.5, 5.5], [7.5, 5.5]])
     markers = np.array([[4.5, 3.5], [5.5, 5.5]])
-    expected = np.array([1, 0, np.exp(-1.125) * (1 - np.exp(-.5)),
+    expected = np.array([0, 0, np.exp(-1.125) * (1 - np.exp(-.5)),
                          np.exp(-1.125) * (1 - np.exp(-2))])
     np.testing.assert_allclose(image_region_weights(local, markers, cfg), expected)
     theta = np.deg2rad(angle)
@@ -687,5 +743,5 @@ def test_marker_exclusion_only_affects_overlap_localizations(angle):
     result = reconstruct_composite(source, dict(a=payload([footprint((200, 100), angle)])),
                                    dict(a=mapping()), cfg, dict(a=markers))
     assert result['density'].sum() == pytest.approx(expected.sum())
-    assert result['density'][3, 0, 0] == pytest.approx(1)
+    assert result['density'][3, 0, 0] == pytest.approx(0, abs=1e-13)
     assert result['report']['species'][0]['weighted_image_localizations'] == pytest.approx(expected.sum())

@@ -161,7 +161,6 @@ def test_worker_captures_parameters_and_filtered_context(tmp_path, monkeypatch):
     trace = pd.DataFrame({'x': [0., 1.], 'y': [0., -1.]})
     estimate = Mock(return_value=(locs, trace, 'Filtered AIM'))
     monkeypatch.setattr(gui, 'apply_filtered_drift_correction', estimate)
-    monkeypatch.setattr(gui, 'save_development_session_cache', Mock(return_value=None))
     settings = gui.drift_cache_settings('aim', 50, 10., 40., 0., None)
     _, result = gui.PaintAnalysisApp._correction_worker(
         SimpleNamespace(_worker_status=Mock()), loaded=loaded, cache_settings=settings,
@@ -175,7 +174,7 @@ def test_worker_captures_parameters_and_filtered_context(tmp_path, monkeypatch):
     assert result['drift'].attrs['drift_metadata'] == metadata
 
 
-def test_imported_metadata_survives_correction_cache_and_analysis_archive(tmp_path):
+def test_imported_metadata_survives_analysis_archive(tmp_path):
     from analysis_session import save_analysis_session, load_analysis_session
     import paint_analysis_gui as gui
     source = tmp_path / 'source.csv'
@@ -190,10 +189,6 @@ def test_imported_metadata_survives_correction_cache_and_analysis_archive(tmp_pa
     metadata = gui.build_drift_metadata(loaded, settings, 'Imported drift', imported)
     assert metadata['imported_drift_metadata']['settings']['method'] == 'rcc'
     imported.attrs['drift_metadata'] = metadata
-    gui.save_development_session_cache(loaded, corrected, imported, 'Imported drift', settings, cache_dir=tmp_path / 'cache')
-    cached = gui.load_development_session_cache(source, settings, cache_dir=tmp_path / 'cache')
-    assert cached['drift_metadata'] == metadata
-    assert cached['drift'].attrs['drift_metadata'] == metadata
     archive = tmp_path / 'session.paintanalysis'
     save_analysis_session(archive, {'drift': imported, 'drift_metadata': metadata})
     restored = load_analysis_session(archive, {})

@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import threading
 import time
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -12,6 +13,7 @@ import numpy as np
 from PIL import Image
 from scipy.ndimage import gaussian_filter
 from scipy.spatial import cKDTree
+from bootstrap_sampling import accepted_sampling, sampling_report, bootstrap_description
 
 
 def check_reconstruction_disk_headroom(minimum_bytes=2 * 1024 ** 3):
@@ -84,6 +86,10 @@ class CompositeSettings:
     blend_width_nm: float = 0.0  # Zero follows the normal rectangle dimension.
     blend_height_nm: float = 0.0
     normalize_overlap: bool = False
+    bootstrap_count: int = 0  # Zero disables resampling.
+    bootstrap_seed: int = 0
+    fiducial_normalization: bool = False
+    fiducial_radius_nm: float = 3.0
 
     @property
     def blend_size(self):
@@ -98,6 +104,12 @@ class CompositeSettings:
         return (self.blend_size - [self.width_nm, self.height_nm]) / 2
 
     def validate(self):
+        if not np.isfinite(self.fiducial_radius_nm) or self.fiducial_radius_nm <= 0:
+            raise ValueError('Fiducial measurement radius must be finite and greater than zero.')
+        for label, value, maximum in (('Bootstrap count', self.bootstrap_count, 2**31 - 1),
+                                      ('Bootstrap seed', self.bootstrap_seed, 2**32 - 1)):
+            if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)) or not 0 <= value <= maximum:
+                raise ValueError(f'{label} must be a whole number from 0 to {maximum:,}.')
         values = [self.left_nm, self.top_nm, self.width_nm, self.height_nm,
                   self.pixel_nm, self.sigma_nm, self.global_sigma_nm, self.exclusion_radius_nm,
                   self.blend_width_nm, self.blend_height_nm]
@@ -326,14 +338,13 @@ def marker_exclusion_weights(points, excluded_sites, sigma_nm):
 
 
 def image_region_weights(points, excluded_sites, settings):
-    """Blend weights in aligned coordinates; marker suppression only in tails."""
+    """Blend weights with marker suppression throughout the extraction region."""
     points = np.asarray(points, dtype=float).reshape(-1, 2)
     local = np.column_stack((points[:, 0] - settings.left_nm, settings.top_nm - points[:, 1]))
     size = np.array([settings.width_nm, settings.height_nm])
     weights = section_blend_weights(local, size, settings.blend_margin)
-    outside_normal = np.any((local < 0) | (local > size), axis=1)
-    tail = outside_normal & (weights > 0)
-    weights[tail] *= marker_exclusion_weights(points[tail], excluded_sites, settings.exclusion_radius_nm)
+    retained = weights > 0
+    weights[retained] *= marker_exclusion_weights(points[retained], excluded_sites, settings.exclusion_radius_nm)
     return weights
 
 
@@ -362,7 +373,7 @@ class RegionPreviewCancelled(RuntimeError):
 
 def image_region_preview_points(source, corners, grid, settings, progress=None,
                                 cancelled=None, max_points=20_000, chunk_size=100_000):
-    """Scan a single example region without indexing/copying the acquisition.
+    """Sample a single saved example crop supplied by the preview caller.
 
     Keep a bounded, reproducible random sample for display only. Reconstruction
     continues to use every localization. Return the true nearby count as well.
@@ -382,7 +393,7 @@ def image_region_preview_points(source, corners, grid, settings, progress=None,
     rng = np.random.default_rng(0)
     count = 0
     if progress:
-        progress(f'Scanning image-region preview: 0/{len(source):,} source localizations')
+        progress(f'Preparing saved-crop preview: 0/{len(source):,} localizations')
     for start in range(0, len(source), chunk_size):
         if cancelled is not None and cancelled():
             raise RegionPreviewCancelled()
@@ -402,14 +413,14 @@ def image_region_preview_points(source, corners, grid, settings, progress=None,
                 keep = np.argpartition(priorities, max_points - 1)[:max_points]
                 points, priorities = points[keep], priorities[keep]
         if progress:
-            progress(f'Scanning image-region preview: {stop:,}/{len(source):,} '
+            progress(f'Preparing saved-crop preview: {stop:,}/{len(source):,} '
                      f'({stop / len(source):.0%}); {count:,} nearby localizations')
     if cancelled is not None and cancelled():
         raise RegionPreviewCancelled()
     return points, count
 
 
-def _reconstruction_source(source, results, names, settings, progress=None, chunk_size=100_000):
+def _reconstruction_source(source, results, names, settings, progress=None, chunk_size=100_000, reference_sites=None):
     """Screen in bounded chunks using a small tree of accepted region centers.
 
     Keep the union of circumscribed circles, including duplicate localizations.
@@ -437,6 +448,13 @@ def _reconstruction_source(source, results, names, settings, progress=None, chun
         progress(f'Indexing {len(centers):,} extraction-region centers…')
     tree = cKDTree(centers)
     radius = np.linalg.norm(settings.blend_size) / 2
+    if reference_sites:
+        radius = max(radius, max(float(np.linalg.norm(np.asarray(sites) - local_center, axis=1).max())
+                                 + settings.fiducial_radius_nm for sites in reference_sites.values()))
+    for name in names:
+        gap = results[name].get('params', {}).get('_combined_source_gap_nm')
+        if gap and 4 * (radius + np.linalg.norm(local_center)) >= float(gap):
+            raise ValueError('Extraction or fiducial neighborhoods are too large to keep combined acquisitions isolated.')
     # Inflate the prefilter slightly to preserve boundary points despite roundoff.
     margin = 32 * np.finfo(float).eps * max(1., radius, np.abs(centers).max())
     radius += margin
@@ -472,25 +490,39 @@ def _reconstruction_source(source, results, names, settings, progress=None, chun
     selected = np.empty((retained, 2), dtype=float)
     cursor = 0
     for start, stop, count, packed in selections:
+        if progress:
+            progress(f'Assembling nearby source coordinates: {cursor:,}/{retained:,} ({cursor / retained:.0%})')
         if time.monotonic() - last_disk_check >= 1:
             check_reconstruction_disk_headroom()
             last_disk_check = time.monotonic()
         keep = np.unpackbits(packed, count=stop - start).view(np.bool_)
         selected[cursor:cursor + count] = source[start:stop][keep]
         cursor += count
+    if progress:
+        progress(f'Assembling nearby source coordinates: {cursor:,}/{retained:,} (100%)')
     return selected
 
 
-def reconstruct_composite(source, results, mappings, settings, exclusions=None, progress=None):
+def validate_source_isolation(results, settings):
+    """Keep extraction neighborhoods inside the coordinate guard between acquisitions."""
+    gaps = [entry.get('params', {}).get('_combined_source_gap_nm') for entry in results.values()]
+    gaps = [float(value) for value in gaps if value is not None]
+    if gaps and 8 * max(abs(settings.left_nm), abs(settings.top_nm), settings.width_nm,
+                        settings.height_nm, *settings.blend_size, settings.fiducial_radius_nm) >= min(gaps):
+        raise ValueError('The extraction region is too large to keep combined acquisitions isolated. Use a smaller image region.')
+
+
+def reconstruct_composite(source, results, mappings, settings, exclusions=None, progress=None, fiducial_references=None, *, source_index=None, neighborhood_cache=None):
+    validate_source_isolation(results, settings)
     check_reconstruction_disk_headroom()
     with _progress_heartbeat(progress) as report:
-        result = _reconstruct_composite(source, results, mappings, settings, exclusions, report)
+        result = _reconstruct_composite(source, results, mappings, settings, exclusions, report, fiducial_references, source_index=source_index, neighborhood_cache=neighborhood_cache)
     if progress:
         progress('Composite reconstruction complete.')
     return result
 
 
-def _reconstruct_composite(source, results, mappings, settings, exclusions, progress):
+def _reconstruct_composite(source, results, mappings, settings, exclusions, progress, fiducial_references=None, *, source_index=None, neighborhood_cache=None):
     if progress:
         progress('Validating settings, mappings, and output dimensions…')
     settings.validate()
@@ -525,23 +557,56 @@ def _reconstruct_composite(source, results, mappings, settings, exclusions, prog
     total = sum(np.count_nonzero(results[n]['picks'].accepted_mask) for n in names)
     if total == 0:
         raise ValueError("No accepted origami in the included templates.")
-    source = _reconstruction_source(source, results, names, settings, progress)
-    if progress:
-        progress(f'Indexing {len(source):,} nearby source coordinates for reconstruction…')
-    check_reconstruction_disk_headroom()
-    tree = cKDTree(source)
+    fiducial_factors = {}
+    reference_records = {}
+    if settings.fiducial_normalization:
+        from fiducial_normalization import pooled_reference, reference_record
+        for name in names:
+            _, ids, weights = accepted_sampling(name, results[name]['picks'], settings)
+            if not len(ids):
+                continue
+            reference = (fiducial_references or {}).get(name, results[name].get('fiducial_reference'))
+            try:
+                if reference is not None and reference['radius_nm'] != settings.fiducial_radius_nm:
+                    raise ValueError('Saved fiducial radius does not match the selected measurement radius.')
+                fiducial_factors[name] = pooled_reference(reference, ids, weights)
+                reference_records[name] = reference_record(reference)
+            except ValueError as exc:
+                raise ValueError(f'{name}: {exc}') from exc
+    if source_index is None:
+        source = _reconstruction_source(source, results, names, settings, progress)
+        if progress:
+            progress(f'Indexing {len(source):,} nearby source coordinates for reconstruction…')
+        check_reconstruction_disk_headroom()
+        tree = cKDTree(source)
+    else:
+        # Threshold sweeps prepare the union of all candidate neighborhoods once.
+        # IDs and overlap ownership must still be recalculated for each assignment.
+        if source_index.data is not source:
+            raise ValueError('The cached source index does not describe these coordinates.')
+        tree = source_index
+    if neighborhood_cache is not None:
+        neighborhood_cache.validate(tree, settings)
+
     # Only unseen / unique / shared matter. Saturate at two instead of
     # allocating four bytes per source localization for an unbounded count.
     if progress:
         progress(f'Allocating overlap tracking for {len(source):,} localizations…')
     ownership = np.zeros(len(source), dtype=np.uint8)
     counts = {}
+    samples = {name: accepted_sampling(name, results[name]['picks'], settings) for name in names}
     checked = 0
-    def regions(name):
+    def regions(name, sampled=False):
         picks = results[name]['picks']
-        for index in np.flatnonzero(picks.accepted_mask):
-            yield int(index), extract_image_points(source, tree, picks.rectangle_corners_nm[index], settings,
-                                                   (exclusions or {}).get(name, ()), return_weights=True)
+        indices, _, weights = samples[name]
+        for index, weight in zip(indices, weights):
+            if sampled and weight == 0:
+                continue
+            corners = picks.rectangle_corners_nm[index]
+            sites = (exclusions or {}).get(name, ())
+            measurements = (neighborhood_cache.image_points(corners, sites) if neighborhood_cache is not None
+                            else extract_image_points(source, tree, corners, settings, sites, return_weights=True))
+            yield int(index), measurements
     if progress:
         progress(f'Checking shared signal: 0/{total} accepted origami')
     for name in names:
@@ -560,17 +625,22 @@ def _reconstruct_composite(source, results, mappings, settings, exclusions, prog
     species = []
     candidates = []
     done = 0
+    render_total = sum(np.count_nonzero(sample[2]) for sample in samples.values())
     for species_index, (name, shift, size) in enumerate(zip(names, shifts, sizes), 1):
         check_reconstruction_disk_headroom()
         label = f'{name} ({species_index}/{len(names)} templates)'
         if progress:
-            progress(f'Rendering {label}: {done}/{total} accepted origami')
+            progress(f'Rendering {label}: {done}/{render_total} sampled unique origami')
         mapping = mappings[name]
         channel = ('Red', 'Green', 'Blue').index(mapping['color'])
         plane = np.zeros(density.shape[:2])
         signal_count = 0
         weighted_signal_count = 0.0
-        for index, (ids, points, weights) in regions(name):
+        sample_indices, candidate_ids, multiplicities = samples[name]
+        multiplicity_by_index = dict(zip(sample_indices, multiplicities))
+        draws = int(multiplicities.sum())
+        for index, (ids, points, weights) in regions(name, sampled=True):
+            multiplicity = int(multiplicity_by_index[index])
             keep = ownership[ids] == 1
             points = points[keep].copy()
             weights = weights[keep]
@@ -584,21 +654,24 @@ def _reconstruct_composite(source, results, mappings, settings, exclusions, prog
             points += shift
             cells = np.floor((points - lower) / settings.pixel_nm).astype(int)
             cells = np.clip(cells, [0, 0], shape - 1)
-            np.add.at(plane, (cells[:, 1], cells[:, 0]), weights)
-            signal_count += len(points)
-            weighted_signal_count += float(weights.sum())
+            np.add.at(plane, (cells[:, 1], cells[:, 0]), weights * multiplicity)
+            signal_count += len(points) * multiplicity
+            weighted_signal_count += float(weights.sum()) * multiplicity
             saved_indices = getattr(results[name]['picks'], 'candidate_indices', None)
             original_index = index if saved_indices is None else int(saved_indices[index])
             candidates.append(dict(template=name, candidate_index=original_index, image_localizations=len(points),
+                                   bootstrap_multiplicity=multiplicity,
                                    weighted_image_localizations=float(weights.sum()),
                                    overlapping_localizations_excluded=int(np.count_nonzero(~keep))))
             done += 1
             if progress:
-                progress(f"Rendering {label}: {done}/{total} accepted origami")
+                progress(f"Rendering {label}: {done}/{render_total} sampled unique origami")
         if progress:
             progress(f'Averaging and smoothing {label}…')
-        if settings.average_species and counts[name]:
-            plane /= counts[name]
+        if name in fiducial_factors:
+            plane /= fiducial_factors[name]['divisor']
+        elif settings.average_species and draws:
+            plane /= draws
         if settings.sigma_nm:
             gaussian_filter(plane, settings.sigma_nm / settings.pixel_nm, mode='constant', output=plane)
         brightness = float(mapping.get('brightness', 1.0))
@@ -623,6 +696,8 @@ def _reconstruct_composite(source, results, mappings, settings, exclusions, prog
             coverage[:, :, channel] += ((ys[:, None] >= shift[1]) & (ys[:, None] < shift[1] + size[1])
                                         & (xs[None, :] >= shift[0]) & (xs[None, :] < shift[0] + size[0]))
         species.append(dict(template=name, **dict(mapping, brightness=brightness), accepted_origami=counts[name],
+                            fiducial_normalization=fiducial_factors.get(name),
+                            **sampling_report(candidate_ids, multiplicities, settings.bootstrap_count),
                             image_localizations=signal_count, weighted_image_localizations=weighted_signal_count, missing=counts[name] == 0,
                             mirror_all_templates=bool(results[name].get('params', {}).get('mirror_all_templates', False)),
                             mirror_template_y=bool(results[name].get('params', {}).get('mirror_template_y', False))))
@@ -685,14 +760,20 @@ def _reconstruct_composite(source, results, mappings, settings, exclusions, prog
         progress('Compiling reconstruction report and overlap totals…')
     return dict(density=density, coverage=coverage, rgb=rgb, report=dict(
         format='paint-origami-composite-v1', settings=asdict(settings), species=species, candidates=candidates,
+        bootstrap=bootstrap_description(settings),
+        normalization=('fiducial brightness' if settings.fiducial_normalization else
+                       'origami count' if settings.average_species else 'summed signal'),
+        fiducial_references=reference_records,
+        fiducial_normalization_meaning='Per template: summed image signal divided by the pooled fiducial signal averaged over permanent physical fiducial sites. This replaces count averaging. The same bootstrap multiplicities apply to both signals. No background subtraction or per-origami division.',
         excluded_templates=[n for n in results if n not in names],
         synthetic_replacements=synthetic_replacements,
         synthetic_replacement_meaning='Excluded sections may be overwritten after smoothing with a fixed percentage of the measured shared display reference (1 density unit if all measured signal is zero). Density and RGB include these synthetic values; coverage and localization counts remain measured. Section orientation and final image orientation still apply.',
         shared_localizations_excluded=shared_localizations,
         display_reference_density=reference, pre_rotation_origin_nm=lower.tolist(),
         output_pixel_nm=settings.pixel_nm, coordinate_frame='x right, y down; section clockwise rotation then mirrors, rebase section upper-left, decoded shifts, then clockwise display rotation, then horizontal/vertical display mirrors',
-        marker_exclusion_meaning='Only outside the normal image rectangle, within the overlap extension: Gaussian transmission 1 - exp(-d^2 / (2*sigma^2)), where d is distance to the nearest excluded site and sigma is exclusion_radius_nm. The normal rectangle is unaffected, including marker centers. With no overlap extension marker exclusion has no effect. Zero sigma disables exclusion. Weighted localization counts are before averaging, smoothing, and brightness.',
-        intensity_units='weighted localizations / nm^2' + (' / origami within species' if settings.average_species else ''),
+        marker_exclusion_meaning='Throughout the normal image rectangle and any overlap extension: Gaussian transmission 1 - exp(-d^2 / (2*sigma^2)), where d is distance to the nearest excluded site and sigma is exclusion_radius_nm. Marker centers contribute zero, including when there is no overlap extension. Zero sigma disables exclusion. Weighted localization counts are before averaging, smoothing, and brightness.',
+        intensity_units=('image signal / pooled per-site fiducial signal / nm^2' if settings.fiducial_normalization
+                         else 'weighted localizations / nm^2' + (' / origami within species' if settings.average_species else '')),
         brightness_meaning='Per-species multiplier applied after averaging and smoothing, before summing channels; density contains weighted signal. RGB uses a shared maximum across all weighted channels.',
         overlap_blend_meaning='Centered expanded rectangle; full weight inside the normal rectangle, exp(-0.5*((3*dx/margin_x)^2+(3*dy/margin_y)^2)) outside, truncated at the blend rectangle. Zero dimension follows normal size. By default, weighted sections add without overlap correction. If normalize_overlap is enabled, same-channel sections divide by max(1, summed geometric blend weights) before whole-image smoothing. Physical source localizations shared by accepted extraction regions are still rejected.',
         smoothing_meaning='sigma_nm smooths each species before summation; global_sigma_nm smooths the assembled density spatially per RGB channel before display scaling. Coverage remains geometric and unsmoothed.',
@@ -713,6 +794,11 @@ def composite_figure(result):
     axis.grid(False, which='both')
     axis.set(xlabel='Display X (nm)', ylabel='Display Y (nm)',
              title='Reconstructed composite')
+    if result['report'].get('normalization') == 'fiducial brightness':
+        axis.set_title(axis.get_title() + ' · fiducial normalized')
+    bootstrap = result['report'].get('bootstrap', {})
+    if bootstrap.get('enabled'):
+        axis.set_title(axis.get_title() + f" · bootstrap N={bootstrap['count_per_template']:,}, seed={bootstrap['seed']}")
     return figure
 
 
@@ -742,6 +828,18 @@ def _export_composite(result, path, progress):
     path.with_suffix('.json').write_text(json.dumps(result['report'], indent=2) + '\n')
 
 
+def manifest_column_positions(geometry):
+    """Read calibrated lattice offsets, retaining the original gap for old exports."""
+    sx = float(geometry['site_pitch_x_nm'])
+    offsets = np.asarray(geometry.get('column_offsets_nm', [0.] * 6 + [10.] * 6), dtype=float)
+    if offsets.shape != (12,) or not np.isfinite(offsets).all() or not np.isfinite(sx) or sx <= 0:
+        raise ValueError('Manifest requires a positive site pitch and 12 finite column offsets.')
+    positions = np.arange(12) * sx + offsets
+    if np.any(np.diff(positions) <= 0):
+        raise ValueError('Manifest column positions must be strictly increasing.')
+    return positions - positions[0]
+
+
 def image_region_defaults(geometry, grid, params):
     """Map the design rectangle into the saved identification reference frame."""
     grid = np.asarray(grid, dtype=float).copy()
@@ -760,22 +858,29 @@ def image_region_defaults(geometry, grid, params):
                 rotation_deg=int(geometry.get('origami_rotation_degrees_clockwise', 0)))
 
 
+def validated_image_region_defaults(geometry, grid, params):
+    """Restore a manifest rectangle only in a compatible alignment frame."""
+    columns = geometry.get('image_columns_left_to_right', [])
+    if not columns or any(int(a)-int(b)!=1 for a,b in zip(columns,columns[1:])):
+        raise ValueError('The saved image region must contain contiguous columns.')
+    sx, sy = float(geometry['site_pitch_x_nm']), float(geometry['site_pitch_y_nm'])
+    grid = np.asarray(grid)
+    expected_width = np.ptp(manifest_column_positions(geometry))
+    if (int(params.get('rows',8)) != 8 or int(params.get('columns',12)) != 12
+        or not np.allclose([params.get('spacing_x_nm',sx),params.get('spacing_y_nm',sy)],[sx,sy])
+        or not np.allclose(np.ptp(grid,axis=0),[expected_width,7*sy],atol=.05)):
+        raise ValueError('Load compatible full 12-column / 8-row templates with site spacing and central gap matching the image manifest.')
+    return image_region_defaults(geometry, grid, params)
+
+
 def saved_rgb_batch_mapping(document, template_names, grid, params):
     """Read a saved RGB picklist manifest; never infer image placement from Echo rows."""
     designs = document.get('designs', [])
     if not designs or not document.get('runs'):
         raise ValueError('Choose image_manifest.json from Save image batch; a transfer CSV has no RGB placement metadata.')
     geometry = document['geometry']
-    columns = geometry.get('image_columns_left_to_right', [])
-    if not columns or any(int(a)-int(b)!=1 for a,b in zip(columns,columns[1:])):
-        raise ValueError('The saved image region must contain contiguous columns.')
-    sx, sy = float(geometry['site_pitch_x_nm']), float(geometry['site_pitch_y_nm'])
-    grid = np.asarray(grid)
-    if (int(params.get('rows',8)) != 8 or int(params.get('columns',12)) != 12
-        or not np.allclose([params.get('spacing_x_nm',sx),params.get('spacing_y_nm',sy)],[sx,sy])
-        or not np.allclose(np.ptp(grid,axis=0),[11*sx+10,7*sy],atol=.05)):
-        raise ValueError('Load compatible full 12-column / 8-row templates with the central 10 nm gap first.')
-    codebook, aliases = {}, {}
+    defaults = validated_image_region_defaults(geometry, grid, params)
+    codebook, aliases, numeric_codes = {}, {}, {}
     for index, design in enumerate(designs,1):
         bits=design['bits']
         if not bits or any(bit not in (0,1) for bit in bits):
@@ -789,12 +894,25 @@ def saved_rgb_batch_mapping(document, template_names, grid, params):
                      mirror_x=False,mirror_y=False,brightness=1)
         validate_mapping(mapping)
         codebook[code]=mapping
+        numeric_codes.setdefault(int(code, 2), set()).add(code)
         for alias in (design['name'],f'design_{index:04d}_code_{int(code,2):03d}'):
             if alias in aliases and aliases[alias]!=code:
                 raise ValueError('Ambiguous saved design names.')
             aliases[alias]=code
-    mappings={name:dict(codebook[aliases[name]]) for name in template_names if name in aliases}
-    defaults = image_region_defaults(geometry, grid, params)
+    mappings = {}
+    for name in template_names:
+        code = aliases.get(name)
+        if code is None:
+            # Export order changes between batches and after Storage edits.
+            # Only the barcode, not the design ordinal or zero padding, identifies
+            # the placement in this manifest. Do not infer codes from arbitrary names.
+            match = re.fullmatch(r'design_[0-9]+_code_([0-9]+)', name)
+            candidates = numeric_codes.get(int(match[1]), set()) if match else set()
+            if len(candidates) > 1:
+                raise ValueError(f'Ambiguous saved barcode for template "{name}".')
+            code = next(iter(candidates), None)
+        if code is not None:
+            mappings[name] = dict(codebook[code])
     if defaults['rotation_deg'] not in (0,90,180,270):
         raise ValueError('Invalid saved image rotation.')
     return geometry, codebook, mappings, defaults

@@ -1,7 +1,7 @@
 """Selective reconstruction reader for analysis archives and tiled run snapshots.
 
 Navigate serialized references before decoding: ignored branches are never opened.
-Numeric arrays reuse the normal analysis cache without loading DataFrames or pick
+Numeric arrays use temporary working storage without loading DataFrames or pick
 records. Only accepted poses and the small geometry parameters survive decoding.
 """
 import hashlib
@@ -16,6 +16,7 @@ from zipfile import ZipFile
 import numpy as np
 
 from origami_composite import _progress_heartbeat
+from session_cache import TransientArrayCache, track_mapped_array
 
 
 class ReconstructionArchive:
@@ -44,9 +45,8 @@ class ReconstructionArchive:
             if manifest.get('format') != 'paint-analysis-session' or manifest.get('version') != 1:
                 raise ValueError('Unsupported analysis file format or version.')
             self.nodes, self.root = manifest['nodes'], manifest['root']
-            stat = self.path.stat()
-            identity = hashlib.sha256(f'{self.path.resolve()}:{stat.st_size}:{stat.st_mtime_ns}'.encode()).hexdigest()[:24]
-            self.directory = self.path.parent / '.analysis-cache' / identity
+            self._scratch = TransientArrayCache(self.path.parent / '.analysis-cache', lazy=True)
+            self.directory = self._scratch.directory
             self.cache = {}
             self.active = set()
         except Exception:
@@ -65,6 +65,7 @@ class ReconstructionArchive:
             self._buffer.close()
         self.cache.clear()
         self.nodes.clear()
+        self._scratch = None
 
     def node(self, ref):
         if not isinstance(ref, dict) or set(ref) != {'ref'}:
@@ -134,7 +135,7 @@ class ReconstructionArchive:
                             temporary.unlink(missing_ok=True)
                 elif member.file_size >= 1024 * 1024:
                     self.progress(f'Reusing cached reconstruction array from {self.path.name}…')
-                result = np.load(path, mmap_mode='r', allow_pickle=False)
+                result = track_mapped_array(np.load(path, mmap_mode='r', allow_pickle=False))
             elif kind == 'path':
                 result = Path(node['value'])
             elif kind == 'dict':
@@ -185,12 +186,13 @@ class ReconstructionArchive:
                                rectangle_corners_nm=selected, candidate_indices=indices), len(mask)
 
 
-def _owner(path, source, results, configuration, unclassified, source_path):
+def _owner(path, source, results, configuration, unclassified, source_path, manifest=None):
     if not results:
         raise ValueError('No saved barcode classifications found. Run Step 4 before loading reconstruction.')
     if not isinstance(source, np.ndarray) or source.ndim != 2 or source.shape[1] != 2 or source.dtype.kind not in 'fiu':
         raise ValueError('Invalid saved source coordinates.')
     return SimpleNamespace(origami_source_points_nm=source, origami_multi_template_results=results,
+                           origami_image_manifest=manifest,
                            origami_custom_templates=[], origami_composite_configuration=configuration,
                            origami_multi_template_unclassified_count=unclassified,
                            origami_loaded_source_path=str(source_path), origami_identification_running=False,
@@ -218,6 +220,9 @@ def load_reconstruction_from_analysis(path, progress=None, filter_series=None):
             fields = reader.fields(ref)
             picks, _ = reader.picks(fields['picks'])
             results[name] = dict(picks=picks, params=reader.params(fields['params']))
+            for key in ('fiducial_reference', 'fiducial_source_unavailable', 'inspection_density', 'inspection_counts'):
+                if key in fields:
+                    results[name][key] = reader.decode(fields[key])
         if not results:
             raise ValueError('No saved barcode classifications found. Run Step 4 first.')
         if report:
@@ -227,7 +232,8 @@ def load_reconstruction_from_analysis(path, progress=None, filter_series=None):
         source = reader.decode(state['origami_source_points_nm'])
         return _owner(path, source, results, reader.value(state, 'origami_composite_configuration'),
                       reader.value(state, 'origami_multi_template_unclassified_count', 0),
-                      reader.value(state, 'origami_loaded_source_path', path))
+                      reader.value(state, 'origami_loaded_source_path', path),
+                      reader.value(state, 'origami_image_manifest'))
 
 
 def _load_run(reader, root, report, filter_series):
@@ -295,7 +301,8 @@ def _load_run(reader, root, report, filter_series):
     analysis = reader.fields(root['analysis'])
     state = reader.fields(analysis['state'])
     return _owner(reader.path, source, results, reader.value(state, 'origami_composite_configuration'), unclassified,
-                  reader.value(state, 'origami_loaded_source_path', reader.path))
+                  reader.value(state, 'origami_loaded_source_path', reader.path),
+                  reader.value(state, 'origami_image_manifest'))
 
 
 def _same_geometry(left, right):
@@ -318,7 +325,7 @@ def _run_source(reader, context, lattice, planned, completed, report, filter_ser
     if destination.exists():
         if report:
             report('Reusing cached source coordinates for the same completed tiles…')
-        source = np.load(destination, mmap_mode='r', allow_pickle=False)
+        source = track_mapped_array(np.load(destination, mmap_mode='r', allow_pickle=False))
         if source.ndim != 2 or source.shape[1] != 2 or source.dtype != np.dtype(float):
             raise ValueError('Invalid reconstruction coordinate cache; remove it and retry.')
         return source
@@ -413,4 +420,4 @@ def _run_source(reader, context, lattice, planned, completed, report, filter_ser
         os.replace(temporary, destination)
     finally:
         Path(temporary).unlink(missing_ok=True)
-    return np.load(destination, mmap_mode='r', allow_pickle=False)
+    return track_mapped_array(np.load(destination, mmap_mode='r', allow_pickle=False))

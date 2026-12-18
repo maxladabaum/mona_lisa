@@ -1,3 +1,5 @@
+import re
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -31,8 +33,17 @@ def test_rcc_missing_precision_matches_minimum_blur_without_changing_source(prec
     info = [{"Frames": 80, "Pixelsize": 130.0, "Width": 64, "Height": 64}]
 
     def correct(data):
-        return apply_drift_correction(data, info, "rcc", 20, 7, 50,
-                                      rcc_lattice_pitch_nm=pitch_nm)
+        progress = []
+        result = apply_drift_correction(data, info, "rcc", 20, 7, 50,
+                                       progress_callback=progress.append,
+                                       rcc_lattice_pitch_nm=pitch_nm)
+        percentages = [float(match[1]) for message in progress
+                       if (match := re.search(r"([\d.]+)% overall", message))]
+        assert percentages == sorted(percentages)
+        assert percentages[0] == 0.0
+        assert percentages[-1] == 100.0
+        assert any("suppressing lattice" in message for message in progress) == (pitch_nm > 0)
+        return result
 
     corrected, drift, _ = correct(locs)
     expected, expected_drift, _ = correct(explicit)

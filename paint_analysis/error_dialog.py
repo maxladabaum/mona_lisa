@@ -1,15 +1,16 @@
-"""Bounded error windows with selectable, scrollable diagnostic details."""
+"""Error tabs with selectable, scrollable diagnostic details."""
 from __future__ import annotations
 
 import tkinter as tk
 from tkinter import ttk
+from workspace_tab import WorkspaceTab
 from tkinter.scrolledtext import ScrolledText
 
 
 def show_analysis_error(
     parent: tk.Misc, message: str, details: str, *, title: str = "Analysis error"
-) -> tk.Toplevel:
-    dialog = tk.Toplevel(parent)
+) -> WorkspaceTab:
+    dialog = WorkspaceTab(parent)
     dialog.title(title)
     dialog.transient(parent)
     width = min(760, max(1, parent.winfo_screenwidth() - 80))

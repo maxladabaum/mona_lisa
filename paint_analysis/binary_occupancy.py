@@ -10,13 +10,14 @@ from pathlib import Path
 
 import numpy as np
 from scipy.spatial import cKDTree
+from bootstrap_sampling import bootstrap_weights, sampling_report, bootstrap_description
 
 from occupancy_rendering import (rendering_settings, gaussian_raster, overlay_on_gaussian_grid,
                                  draw_template_heatmaps)
 
 from origami_composite import (CompositeSettings, _orient_composite_raster,
     _reconstruction_source, extract_image_points, orient_section, pose_basis,
-    reconstruct_composite, reconstruction_mapping_issues)
+    reconstruct_composite, reconstruction_mapping_issues, manifest_column_positions)
 
 
 MODES = ('Localization Overlay (Existing)', 'Binary Occupancy (New)', 'Compare Both')
@@ -69,17 +70,23 @@ def classify_sites(points, sites, settings):
     return counts, np.where(valid, assigned, -1)
 
 
-def summarize_states(states):
+def summarize_states(states, multiplicities=None):
     """At most one vote per molecule/site; no observations returns NaN."""
     states = np.asarray(states)
     if states.ndim != 2 or not np.isin(states, [-1, 0, 1]).all():
         raise ValueError('Occupancy states must be a 2D matrix containing only -1, 0, 1.')
-    valid = (states >= 0).sum(axis=0)
-    on = (states == 1).sum(axis=0)
+    weights = np.ones(len(states), np.int64) if multiplicities is None else np.asarray(multiplicities)
+    if weights.shape != (len(states),) or not np.issubdtype(weights.dtype, np.integer) or np.any(weights < 0):
+        raise ValueError('Sampling multiplicities must be nonnegative integers, one per origami.')
+    valid = weights @ (states >= 0)
+    on = weights @ (states == 1)
     occupancy = np.divide(on, valid, out=np.full(valid.shape, np.nan), where=valid > 0)
     se = np.sqrt(np.divide(occupancy * (1 - occupancy), valid,
                           out=np.full(valid.shape, np.nan), where=valid > 0))
-    return dict(on=on, valid=valid, excluded=len(states) - valid, occupancy=occupancy, standard_error=se)
+    if multiplicities is not None:
+        # Repeated observations do not increase independent sample size.
+        se[:] = np.nan
+    return dict(on=on, valid=valid, excluded=int(weights.sum()) - valid, occupancy=occupancy, standard_error=se)
 
 
 def _design_code(design):
@@ -133,7 +140,7 @@ def manifest_layout(manifest, results, mappings, grids, settings):
         if len(xs) != 12 or len(ys) != 8:
             raise ValueError('Occupancy requires the full 12-column / 8-row physical design grid.')
         sx, sy = float(geometry['site_pitch_x_nm']), float(geometry['site_pitch_y_nm'])
-        expected_x = np.arange(12) * sx + np.where(np.arange(12) >= 6, 10., 0.)
+        expected_x = manifest_column_positions(geometry)
         if not np.allclose(xs - xs[0], expected_x, atol=.05) or not np.allclose(ys[0] - ys, np.arange(8) * sy, atol=.05):
             raise ValueError('Manifest site pitch or central gap differs from the aligned physical grid.')
         sites = design.get('image_sites', [])
@@ -228,6 +235,7 @@ def _measure(source, results, layout, settings, classifier, progress):
         picks = results[name]['picks'] if name else None
         indices = np.flatnonzero(picks.accepted_mask) if name else np.empty(0, int)
         candidate_ids = np.asarray(getattr(picks, 'candidate_indices', np.arange(len(picks.accepted_mask))))[indices] if name else indices
+        multiplicities = bootstrap_weights(name, candidate_ids, settings.bootstrap_count, settings.bootstrap_seed)
         if len(np.unique(candidate_ids)) != len(candidate_ids):
             raise ValueError(f'{name}: duplicate candidate identifiers.')
         manual = (classifier.manual_uncertain or {}).get(name, {})
@@ -255,7 +263,7 @@ def _measure(source, results, layout, settings, classifier, progress):
             ids, _ = extract_image_points(source, tree, corners, settings)
             points = (source[ids] - center) @ basis
             unique = ownership[ids] == 1
-            localization_overlay += np.histogram2d(points[unique, 1], points[unique, 0], bins=(bins_y, bins_x))[0]
+            localization_overlay += multiplicities[n] * np.histogram2d(points[unique, 1], points[unique, 0], bins=(bins_y, bins_x))[0]
             counts[n], _ = classify_sites(points[unique], sites, classifier)
             shared_counts, _ = classify_sites(points[~unique], sites, classifier)
             states[n] = counts[n] >= thresholds
@@ -284,12 +292,13 @@ def _measure(source, results, layout, settings, classifier, progress):
             if progress and (done % 100 == 0 or done == accepted):
                 progress(f'Counting individual analog sites: {done}/{accepted} origami')
         populations[key] = dict(**row, counts=counts, states=states, reasons=reasons,
+            bootstrap_multiplicities=multiplicities,
             candidate_ids=candidate_ids, thresholds=thresholds, qc=qc, examples=examples,
             localization_overlay=localization_overlay,
             overlay_extent=[float(bins_x[0]), float(bins_x[-1]), float(bins_y[0]), float(bins_y[-1])],
             rejected_candidate_ids=(np.asarray(getattr(picks, 'candidate_indices', np.arange(len(picks.accepted_mask))))[~np.asarray(picks.accepted_mask, bool)] if name else np.empty(0, int)),
             rejected_candidates=int(np.count_nonzero(~np.asarray(picks.accepted_mask, bool))) if name else 0,
-            **summarize_states(states))
+            **summarize_states(states, multiplicities if settings.bootstrap_count else None))
     return populations, int(np.count_nonzero(ownership > 1))
 
 
@@ -344,7 +353,9 @@ def error_metrics(values, targets):
 
 
 def reconstruct_occupancy(source, results, mappings, settings, manifest, grids,
-                          classifier=None, exclusions=None, compare=False, progress=None):
+                          classifier=None, exclusions=None, compare=False, progress=None, fiducial_references=None):
+    if settings.fiducial_normalization and not compare:
+        raise ValueError('Fiducial brightness normalization applies to localization signal. Choose Localization Overlay or Compare Both; binary occupancy remains ON/valid.')
     classifier = classifier or OccupancySettings()
     classifier.validate()
     rendering = rendering_settings(manifest, classifier.gaussian_fwhm_nm) if manifest else None
@@ -357,19 +368,23 @@ def reconstruct_occupancy(source, results, mappings, settings, manifest, grids,
     if compare:
         if not any(len(p['states']) for p in populations.values()):
             raise ValueError('No accepted origami are available for an overlay comparison.')
-        overlay = reconstruct_composite(source, results, mappings, settings, exclusions, progress)
+        overlay = reconstruct_composite(source, results, mappings, settings, exclusions, progress, fiducial_references)
     # A shared physical frame includes missing designs even if absent from the
     # overlay's template list. Overlay samples are placed into this frame below.
     density, coverage, target, lower = _raster(populations, settings)
     report = dict(format='paint-binary-occupancy-v1', settings=asdict(settings),
+        bootstrap=bootstrap_description(settings),
+        sampling_error_meaning=('Standard errors are unavailable for a single bootstrap draw; repeated draws of the same origami '
+            'are not independent observations.' if settings.bootstrap_count else 'Binomial standard error from observed valid origami.'),
         occupancy_settings=asdict(classifier), output_pixel_nm=settings.pixel_nm,
         pre_rotation_origin_nm=lower.tolist(), shared_localizations_excluded=shared,
         intensity_units='ON origami / valid origami; fixed linear 0–1 scale',
         missing_display='Magenta denotes any missing RGB channel; NaN and masks in numerical exports are authoritative.',
         qc_policy='Only accepted_mask candidates contribute. Rejected candidates are not assigned this barcode; unclassified candidates never enter the denominator. Compact reconstruction archives retain accepted candidates only.',
         overlap_policy='Shared source localizations are removed; affected observations are uncertain. Multiple measured barcodes mapped to one output pixel pool ON and valid counts.',
-        ignored_overlay_controls=['brightness', 'fill_percent', 'average_species', 'sigma_nm', 'global_sigma_nm', 'normalize_overlap'],
+        ignored_overlay_controls=['brightness', 'fill_percent', 'average_species', 'sigma_nm', 'global_sigma_nm', 'normalize_overlap', 'fiducial_normalization'],
         species=[dict(template=p['template'] or p['design_name'], code=p['code'],
+                      **sampling_report(p['candidate_ids'], p['bootstrap_multiplicities'], settings.bootstrap_count),
                       accepted_origami=len(p['states']), rejected_candidates=p['rejected_candidates'],
                       mapping=dict(p['mapping']), channel=p['channel'],
                       missing=not len(p['states'])) for p in populations.values()],
@@ -505,7 +520,7 @@ def export_occupancy(result, path, progress=None):
             arrays[key] = result[key]
     arrays['gaussian_missing'] = ~np.isfinite(result['gaussian_density'])
     for index, p in enumerate(result['populations'].values()):
-        for key in ('counts', 'states', 'reasons', 'candidate_ids', 'sites', 'cells', 'pixels', 'thresholds', 'targets', 'rejected_candidate_ids', 'localization_overlay', 'overlay_extent', 'gaussian_centers', 'gaussian_weight', 'grid_nm'):
+        for key in ('counts', 'states', 'reasons', 'candidate_ids', 'bootstrap_multiplicities', 'sites', 'cells', 'pixels', 'thresholds', 'targets', 'rejected_candidate_ids', 'localization_overlay', 'overlay_extent', 'gaussian_centers', 'gaussian_weight', 'grid_nm'):
             arrays[f'population_{index}_{key}'] = p[key]
         arrays[f'population_{index}_site_ids'] = np.asarray(p['ids'])
         arrays[f'population_{index}_barcode'] = np.asarray(p['code'])
@@ -516,19 +531,21 @@ def export_occupancy(result, path, progress=None):
                 for j, site in enumerate(p['ids']):
                     yield dict(origami_id=f'{p["template"]}:{candidate}', template=p['template'], barcode=p['code'],
                         candidate_index=int(candidate), position=site, localizations=int(p['counts'][n, j]),
+                        bootstrap_multiplicity=int(p['bootstrap_multiplicities'][n]),
                         threshold=int(p['thresholds'][j]), state='' if p['states'][n, j] < 0 else int(p['states'][n, j]),
                         status='uncertain' if p['states'][n, j] < 0 else 'accepted', reason=p['reasons'][n, j],
                         qc_accepted=True, alignment_qc=json.dumps(p['qc'][n]))
     _write_csv(path.with_name(path.stem+'_individual.csv'), observations(),
-        ['origami_id', 'template', 'barcode', 'candidate_index', 'position', 'localizations', 'threshold', 'state', 'status', 'reason', 'qc_accepted', 'alignment_qc'])
+        ['origami_id', 'template', 'barcode', 'candidate_index', 'position', 'localizations', 'bootstrap_multiplicity', 'threshold', 'state', 'status', 'reason', 'qc_accepted', 'alignment_qc'])
     def summaries():
         for p in result['populations'].values():
             for j, site in enumerate(p['ids']):
                 yield dict(barcode=p['code'], position=site, usable_origami=len(p['states']),
+                    reconstruction_draws=int(p['bootstrap_multiplicities'].sum()),
                     on=int(p['on'][j]), valid=int(p['valid'][j]), excluded=int(p['excluded'][j]),
                     occupancy=p['occupancy'][j], standard_error=p['standard_error'][j], programmed=p['targets'][j])
     _write_csv(path.with_name(path.stem+'_summary.csv'), summaries(),
-               ['barcode', 'position', 'usable_origami', 'on', 'valid', 'excluded', 'occupancy', 'standard_error', 'programmed'])
+               ['barcode', 'position', 'usable_origami', 'reconstruction_draws', 'on', 'valid', 'excluded', 'occupancy', 'standard_error', 'programmed'])
     rows = comparison_rows(result)
     _write_csv(path.with_name(path.stem+'_errors.csv'), rows, list(rows[0]))
     barcode_rows = []
@@ -572,6 +589,8 @@ def occupancy_figure(result, view='Composite', barcode=None, position=0, figure=
         occupancy_axis = figure.add_subplot(grid[0, 3:])
         overlay_axis.imshow(result['overlay']['rgb'], interpolation='nearest')
         overlay_axis.set_title('Existing overlay · shared maximum scale', fontsize=10)
+        if result['overlay']['report'].get('normalization') == 'fiducial brightness':
+            overlay_axis.set_title('Fiducial-normalized overlay · shared maximum scale', fontsize=10)
         occupancy_axis.imshow(result['rgb'], interpolation='nearest')
         occupancy_axis.set_title('Occupancy · Gaussian rendering; missing = magenta', fontsize=10)
         axes = [figure.add_subplot(grid[1, 2*c:2*c+2]) for c in range(3)]
@@ -640,6 +659,11 @@ def occupancy_figure(result, view='Composite', barcode=None, position=0, figure=
         label = ('Gaussian spots · saved picklist display scale' if view in ('Composite', 'Red', 'Green', 'Blue')
                  else ('ON / valid · fixed 0–1' if view == 'Site occupancy' else 'Valid molecular observations'))
         ax.set_title(view + ' · ' + label + '; missing RGB = magenta')
+    bootstrap = result['report'].get('bootstrap', {})
+    if bootstrap.get('enabled'):
+        previous = figure._suptitle.get_text() + '\n' if figure._suptitle is not None else ''
+        figure.suptitle(previous + f"Bootstrap: {bootstrap['count_per_template']:,} draws/template · seed {bootstrap['seed']}"
+                        '\nIndividual observations/count distributions retain real origami; occupancy uses draw multiplicities.')
     return figure
 
 

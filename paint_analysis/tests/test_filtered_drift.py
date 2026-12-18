@@ -143,7 +143,7 @@ def test_filtered_button_rejects_unusable_selection_without_clearing_roi(monkeyp
     assert app.roi_nm is not None
 
 
-def test_filtered_cache_is_distinct_and_restorable(monkeypatch, tmp_path):
+def test_filtered_metadata_is_distinct_without_automatic_disk_snapshots(monkeypatch, tmp_path):
     source = tmp_path / "source.csv"
     source.write_text("source fixture")
     raw = raw_locs().reset_index(drop=True)
@@ -151,29 +151,19 @@ def test_filtered_cache_is_distinct_and_restorable(monkeypatch, tmp_path):
     trace = pd.DataFrame({"x": np.ones(80), "y": np.full(80, 2.)})
     monkeypatch.setattr(gui, "apply_drift_correction", lambda *args, **kwargs: (raw.copy(), trace, "RCC"))
     app = SimpleNamespace(_worker_status=Mock())
-    save = gui.save_development_session_cache
-    saved_settings = []
-
-    def save_here(loaded, corrected, drift, label, config):
-        saved_settings.append(config)
-        return save(loaded, corrected, drift, label, config, cache_dir=tmp_path)
-
-    monkeypatch.setattr(gui, "save_development_session_cache", save_here)
-    paths = []
+    results = []
     for index in (None, pd.Index([2, 22, 42, 62]), pd.Index([3, 23, 43, 63])):
         kind, result = gui.PaintAnalysisApp._correction_worker(
             app, loaded=loaded, cache_settings=settings(), drift_file_path=None,
             selected_index=index, selection_context={"map_source": "Corrected map"},
         )
         assert kind == "correction"
-        assert result["cache_path"] is not None
-        paths.append(result["cache_path"])
-        restored = gui.load_development_session_cache(source, saved_settings[-1], cache_dir=tmp_path)
-        pd.testing.assert_frame_equal(restored["locs"], result["locs"])
-        pd.testing.assert_frame_equal(restored["loaded"].locs, raw)
-    assert len(set(paths)) == 3
-    assert "estimation_selection" not in saved_settings[0]
-    assert saved_settings[1]["estimation_selection"]["count"] == 4
+        assert "cache_path" not in result
+        assert list(tmp_path.iterdir()) == [source]
+        results.append(result["drift_metadata"]["settings"])
+    assert "estimation_selection" not in results[0]
+    assert results[1]["estimation_selection"]["count"] == 4
+    assert results[1]["estimation_selection"]["positions_sha256"] != results[2]["estimation_selection"]["positions_sha256"]
 
 
 @pytest.mark.parametrize("method,pitch", [("rcc", 0.), ("rcc", 1040.), ("aim", 0.)])

@@ -60,7 +60,6 @@ from paint_analysis_gui import (
     load_custom_template_image,
     load_custom_template_metadata,
     logical_stroke_model_from_metadata,
-    load_development_session_cache,
     optimal_dynamic_render_pixel_nm,
     origami_stage_cache_matches,
     origami_candidate_failure_reasons,
@@ -68,8 +67,6 @@ from paint_analysis_gui import (
     origami_site_decision_label,
     parse_temporal_vline_annotation,
     responsive_column_count,
-    save_development_session_cache,
-    save_development_map_cache,
     theoretical_grid_in_footprint,
 )
 
@@ -782,72 +779,6 @@ class DynamicRenderTests(unittest.TestCase):
             "/",
         )
 
-    def test_development_session_cache_restores_numeric_locs_and_invalidates_changed_source(self) -> None:
-        with TemporaryDirectory() as directory:
-            folder = Path(directory)
-            source = folder / "source.hdf5"
-            source.write_bytes(b"source-v1")
-            raw = pd.DataFrame(
-                {
-                    "frame": np.asarray([0, 1], dtype=np.uint32),
-                    "x": [1.0, 2.0],
-                    "y": [3.0, 4.0],
-                }
-            )
-            corrected = raw.assign(x=[0.5, 1.5])
-            drift = pd.DataFrame({"x": [0.5, 0.5], "y": [0.0, 0.0]})
-            loaded = LoadedData(
-                source,
-                raw,
-                [{"Frames": 2, "Pixelsize": 130.0}],
-                {"source": "test"},
-            )
-            settings = {
-                "method": "aim",
-                "segmentation": 1000,
-                "aim_intersect_nm": 20.0,
-                "aim_roi_nm": 60.0,
-                "rcc_lattice_pitch_nm": 0.0,
-                "drift_file": None,
-            }
-
-            cache_path = save_development_session_cache(
-                loaded,
-                corrected,
-                drift,
-                "Picasso AIM test",
-                settings,
-                folder / "cache",
-            )
-            restored = load_development_session_cache(source, settings, folder / "cache")
-
-            self.assertIsNotNone(cache_path)
-            self.assertIsNotNone(restored)
-            assert restored is not None
-            pd.testing.assert_frame_equal(restored["loaded"].locs, raw)
-            pd.testing.assert_frame_equal(restored["locs"], corrected)
-            pd.testing.assert_frame_equal(restored["drift"], drift)
-            self.assertEqual(restored["label"], "Picasso AIM test")
-
-            map_result = {
-                "result_type": "map",
-                "image": np.arange(12, dtype=float).reshape(3, 4),
-                "extent": (0.0, 40.0, 0.0, 30.0),
-                "viewport_nm": None,
-                "n_rendered": 2,
-                "disp_px_size_nm": 10.0,
-                "blur_method": "smooth",
-            }
-            assert cache_path is not None
-            self.assertTrue(save_development_map_cache(cache_path, map_result))
-            restored_with_map = load_development_session_cache(source, settings, folder / "cache")
-            assert restored_with_map is not None
-            np.testing.assert_array_equal(restored_with_map["cached_map"]["image"], map_result["image"])
-            self.assertEqual(restored_with_map["cached_map"]["extent"], map_result["extent"])
-            self.assertEqual(restored_with_map["cached_map"]["disp_px_size_nm"], 10.0)
-
-            source.write_bytes(b"source-v2-is-different")
-            self.assertIsNone(load_development_session_cache(source, settings, folder / "cache"))
 
     def test_aim_progress_accounts_for_all_3d_passes_and_never_exceeds_100_percent(self) -> None:
         updates: list[str] = []

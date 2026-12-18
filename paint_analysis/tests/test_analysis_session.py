@@ -72,6 +72,105 @@ def test_atomic_failure_preserves_previous_save(tmp_path):
     assert list(tmp_path.iterdir()) == [path]
 
 
+@pytest.mark.parametrize('stored', [False, True])
+def test_streamed_manifest_roundtrip_and_interrupted_write_are_atomic(tmp_path, monkeypatch, stored):
+    import analysis_session
+    payload = {'rows': [('digital ON/OFF', float('nan'), i) for i in range(3000)],
+               'label': 'Mona Lisa — détails', 'array': np.arange(30)}
+    path = tmp_path / 'result.paintanalysis'
+    # Force multiple JSON chunks, independently of numeric array writes.
+    monkeypatch.setattr(analysis_session, 'ARCHIVE_COPY_BYTES', 4096)
+    save_analysis_session(path, payload, stored=stored)
+    restored = load_analysis_session(path, {})
+    assert restored['label'] == payload['label']
+    np.testing.assert_equal(restored['array'], payload['array'])
+    assert len(restored['rows']) == 3000 and restored['rows'][-1][2] == 2999
+    assert np.isnan(restored['rows'][-1][1])
+    before = path.read_bytes()
+    def fail_during_metadata(size):
+        if size > 4096:
+            raise OSError('Interrupted during metadata save')
+    with pytest.raises(OSError, match='metadata save'):
+        save_analysis_session(path, payload, stored=stored, progress_callback=fail_during_metadata)
+    assert path.read_bytes() == before
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_shared_column_views_are_saved_once_but_distinct_layouts_stay_distinct(tmp_path):
+    base = np.arange(100, dtype=np.float64)
+    left = pd.DataFrame({'x': base}, copy=False)
+    right = pd.DataFrame({'x': base.view()}, copy=False)
+    path = tmp_path / 'shared-columns.paintanalysis'
+    save_analysis_session(path, dict(base=base, left=left, right=right,
+                                    stride=base[::2], copy=base.copy()))
+    restored = load_analysis_session(path, {})
+    assert np.shares_memory(restored['base'], restored['left']['x'].to_numpy())
+    assert np.shares_memory(restored['base'], restored['right']['x'].to_numpy())
+    assert not np.shares_memory(restored['base'], restored['copy'])
+    np.testing.assert_array_equal(restored['stride'], base[::2])
+
+
+def test_large_zero_arrays_are_sparse_and_progress_stays_on_caller(tmp_path):
+    import threading
+    values = np.zeros((5 * 1024 * 1024,), dtype=np.float64)
+    path = tmp_path / 'zero.paintanalysis'
+    save_analysis_session(path, {'zero': values, 'tail': np.arange(100_000, dtype=np.int32)})
+    callbacks = []
+    restored = load_analysis_session(path, {}, array_cache_dir=tmp_path / 'scratch',
+        progress_callback=lambda percent: callbacks.append((threading.get_ident(), percent)))
+    np.testing.assert_array_equal(restored['zero'], values)
+    np.testing.assert_array_equal(restored['tail'], np.arange(100_000, dtype=np.int32))
+    assert all(thread == threading.get_ident() for thread, _ in callbacks)
+    assert callbacks[-1][1] == 100
+    packed = next((tmp_path / 'scratch').glob('active-*/arrays.bin'))
+    stat = packed.stat()
+    if hasattr(stat, 'st_blocks'):
+        assert stat.st_blocks * 512 < stat.st_size / 2
+
+
+def test_pipelined_extraction_keeps_crc_validation_and_cleans_failed_cache(tmp_path):
+    import gc
+    import struct
+    from zipfile import BadZipFile
+    path = tmp_path / 'bad-crc.paintanalysis'
+    save_analysis_session(path, np.zeros(5 * 1024 * 1024, dtype=np.float64))
+    with ZipFile(path) as archive:
+        central_directory = archive.start_dir
+        crc = archive.infolist()[0].CRC
+    with path.open('r+b') as output:
+        output.seek(central_directory + 16)
+        output.write(struct.pack('<I', crc ^ 1))
+    with pytest.raises(BadZipFile, match='CRC'):
+        load_analysis_session(path, {}, array_cache_dir=tmp_path / 'scratch')
+    gc.collect()
+    assert not list((tmp_path / 'scratch').glob('active-*'))
+
+
+def test_projection_reuses_literals_without_losing_nested_references(tmp_path):
+    literals = tuple(np.linspace(0, 1, 1000))
+    shared = np.arange(10)
+    payload = {'numbers': literals, 'mixed': [1, shared, 'value'], 'shared': shared}
+    path = tmp_path / 'projected.paintanalysis'
+    save_analysis_session(path, payload)
+    restored = load_analysis_session(path, {}, manifest_filter=lambda manifest: None)
+    assert restored['numbers'] == literals
+    assert restored['mixed'][1] is restored['shared']
+    assert restored['mixed'][0] == 1 and restored['mixed'][2] == 'value'
+
+
+def test_extracted_headers_preserve_fortran_and_non_native_dtypes(tmp_path):
+    values = dict(fortran=np.asfortranarray(np.arange(100_000).reshape(500, 200)),
+                  endian=np.arange(100_000, dtype='>f8'),
+                  structured=np.zeros(10_000, dtype=[('n', '>i4'), ('x', '<f8')]))
+    path = tmp_path / 'layouts.paintanalysis'
+    save_analysis_session(path, values)
+    restored = load_analysis_session(path, {}, array_cache_dir=tmp_path / 'scratch')
+    for name, array in values.items():
+        np.testing.assert_array_equal(restored[name], array)
+        assert restored[name].dtype == array.dtype
+    assert restored['fortran'].flags.f_contiguous
+
+
 def test_reject_unsupported_version_and_corrupt_arrays(tmp_path):
     path = tmp_path / 'bad.paintanalysis'
     with ZipFile(path, 'w') as archive:
@@ -103,7 +202,7 @@ def test_install_restores_settings_and_results_without_analysis(tmp_path):
     interpreter = tk.Tcl()
     app = SimpleNamespace(
         _validate_origami_analysis=lambda p: PaintAnalysisApp._validate_origami_analysis(None, p),
-        _after_load=Mock(), _refresh_filter_list=Mock(), _update_filter_bounds_label=Mock(),
+        _after_load=Mock(), _plot_drift=Mock(), _refresh_filter_list=Mock(), _update_filter_bounds_label=Mock(),
         _update_roi_label=Mock(), _origami_identification_snapshot=lambda: ('restored',),
         _on_origami_identification_setting_changed=Mock(), _show_origami_stage=Mock(),
         _refresh_origami_action_states=Mock(), _finish_origami_identification_progress=Mock(), render_origami_plot=Mock(), notebook=Mock(),
@@ -203,7 +302,7 @@ def test_large_arrays_can_load_from_disk_cache_without_changing_archive(tmp_path
     assert not loaded['large'].flags.writeable
     np.testing.assert_array_equal(loaded['large'], data)
     assert path.read_bytes() == before
-    files = list(cache.rglob('*.npy'))
+    files = list(cache.rglob('arrays.bin'))
     assert len(files) == 1
     mtime = files[0].stat().st_mtime_ns
     again = load_analysis_session(path, {}, array_cache_dir=cache)
@@ -227,18 +326,16 @@ def test_cached_source_tables_keep_mapped_columns(tmp_path):
         assert isinstance(column, np.memmap), 'Source table copied the mapped column into RAM'
 
 
-def test_cached_arrays_count_toward_load_progress_without_reextraction(tmp_path, monkeypatch):
-    from zipfile import ZipFile
+def test_reopening_archive_rebuilds_only_current_scratch_and_reports_progress(tmp_path):
+    import gc
     path = tmp_path / 'cached-progress.paintanalysis'
     cache = tmp_path / 'cache'
     save_analysis_session(path, {'a': np.arange(100_000, dtype=float)})
-    load_analysis_session(path, {}, array_cache_dir=cache)
-    original = ZipFile.open
-    def no_array_read(self, name, *args, **kwargs):
-        filename = name.filename if hasattr(name, 'filename') else name
-        assert not filename.startswith('arrays/'), 'Cached array was decompressed again'
-        return original(self, name, *args, **kwargs)
-    monkeypatch.setattr(ZipFile, 'open', no_array_read)
+    first = load_analysis_session(path, {}, array_cache_dir=cache)
+    first_folder = Path(first['a'].filename).parent
+    del first
+    gc.collect()
+    assert not first_folder.exists()
     progress = []
     result = load_analysis_session(path, {}, array_cache_dir=cache, progress_callback=progress.append)
     assert progress == sorted(progress)
@@ -266,3 +363,54 @@ def test_archive_closures_do_not_retain_arrays_until_gc(tmp_path):
     finally:
         if enabled:
             gc.enable()
+
+
+@pytest.mark.parametrize('preload', [0, 64 * 1024 * 1024])
+def test_packed_archive_preserves_orders_dtypes_sharing_and_one_mapping(tmp_path, monkeypatch, preload):
+    import analysis_session
+    monkeypatch.setattr(analysis_session, 'ARCHIVE_PRELOAD_BYTES', preload)
+    structured = np.zeros(5000, dtype=[('µm', '>f8'), ('id', '<i8')])
+    structured['µm'] = np.arange(5000) / 7
+    arrays = [np.arange(40_000, dtype='>f8').reshape(200, 200),
+              np.asfortranarray(np.arange(40_000).reshape(200, 200)),
+              structured, np.full(9000, 'µ', dtype='U3')]
+    path = tmp_path / 'orders.paintanalysis'
+    save_analysis_session(path, {'arrays': arrays, 'shared': arrays[1],
+                                 'mixed': (None, True, 42, 'text', arrays[0])})
+    original = np.memmap
+    calls = []
+    def mapped(*args, **kwargs):
+        calls.append(kwargs)
+        return original(*args, **kwargs)
+    monkeypatch.setattr(np, 'memmap', mapped)
+    progress = []
+    result = load_analysis_session(path, {}, progress_callback=progress.append,
+                                   array_cache_dir=tmp_path / 'cache')
+    assert len(calls) == 1
+    assert progress == sorted(set(progress))
+    assert progress[0] == 0 and progress[-1] == 100
+    for expected, actual in zip(arrays, result['arrays']):
+        np.testing.assert_array_equal(actual, expected)
+        assert actual.dtype == expected.dtype
+        assert not actual.flags.writeable
+    assert result['arrays'][1].flags.f_contiguous
+    assert result['shared'] is result['arrays'][1]
+    assert result['mixed'][:4] == (None, True, 42, 'text')
+    assert result['mixed'][4] is result['arrays'][0]
+
+
+def test_truncated_packed_array_is_rejected_and_scratch_released(tmp_path):
+    import gc
+    import io
+    path = tmp_path / 'truncated.paintanalysis'
+    array = io.BytesIO()
+    np.save(array, np.arange(40_000), allow_pickle=False)
+    with ZipFile(path, 'w') as archive:
+        archive.writestr('arrays/0.npy', array.getvalue()[:-8])
+        archive.writestr('manifest.json', json.dumps({
+            'format': 'paint-analysis-session', 'version': 1, 'root': {'ref': 0},
+            'nodes': [{'kind': 'array', 'file': 'arrays/0.npy'}]}))
+    with pytest.raises(ValueError, match='Invalid numeric array'):
+        load_analysis_session(path, {}, array_cache_dir=tmp_path / 'cache')
+    gc.collect()
+    assert not list((tmp_path / 'cache').iterdir())

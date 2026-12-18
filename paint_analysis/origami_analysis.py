@@ -18,6 +18,7 @@ from scipy.special import logsumexp
 from scipy.spatial import cKDTree
 
 import classification_compute as compute
+from alignment_parallel import parallel_alignment
 
 # Only origami calculations use these adapters. Picasso drift is untouched.
 gaussian_filter = compute.gaussian_filter
@@ -44,7 +45,7 @@ class OrigamiAnalysisResult:
     g5m_min_locs: int
     g5m_max_rounds_without_best_bic: int
     site_match_radius_nm: float
-    direct_min_site_localizations: int
+    direct_min_site_localizations: float
     direct_min_site_evidence: float
     rejected_candidate_count: int
     symmetrized_180: bool
@@ -2016,14 +2017,25 @@ def render_localization_preview(
     effective_x_nm = float(span[0] / x_bins)
     effective_y_nm = float(span[1] / y_bins)
     density = np.zeros((x_bins, y_bins), dtype=float)
+    x_edges = np.linspace(lower[0], upper[0], x_bins + 1)
+    y_edges = np.linspace(lower[1], upper[1], y_bins + 1)
+
+    def bin_indices(values, edges, bins, low, width):
+        # Uniform bins permit O(N) indexing. Correct floating-point boundary
+        # rounding against the actual edges, as NumPy's 1D histogram does.
+        indices = ((values - low) / width * bins).astype(np.intp)
+        np.clip(indices, 0, bins - 1, out=indices)
+        indices[values < edges[indices]] -= 1
+        indices[(values >= edges[indices + 1]) & (indices < bins - 1)] += 1
+        return indices
+
     for block in finite_chunks():
         if len(block):
-            counts, _, _ = np.histogram2d(
-                block[:, 0], block[:, 1], bins=(x_bins, y_bins),
-                range=((lower[0], upper[0]), (lower[1], upper[1])),
-            )
-            density += counts
-            del counts
+            # Match histogram2d's edge rules without allocating and adding an
+            # entire multi-million-pixel histogram for every 100k points.
+            x = bin_indices(block[:, 0], x_edges, x_bins, lower[0], span[0])
+            y = bin_indices(block[:, 1], y_edges, y_bins, lower[1], span[1])
+            np.add.at(density.ravel(), x * y_bins + y, 1)
     if blur_nm > 0:
         density = gaussian_filter(
             density,
@@ -3118,7 +3130,7 @@ def supported_grid_site_mask(
         grid_points_nm,
         site_radius_nm=site_radius_nm,
     )
-    return (counts >= int(min_site_localizations)) & (evidence >= float(min_site_evidence))
+    return (counts >= float(min_site_localizations)) & (evidence >= float(min_site_evidence))
 
 
 def supported_site_spacing_errors(
@@ -4190,6 +4202,7 @@ def _retry_reversed_bright_pose(points, sites, radius_nm, minimum_localizations,
 
 @compute.timed
 @compute.cpu_only
+@parallel_alignment
 def _align_regions_by_image_correlation(
     regions: list[np.ndarray],
     *,
@@ -5224,7 +5237,7 @@ def align_picked_origamis(
     allow_mirror: bool = False,
     initially_rejected_count: int = 0,
     use_g5m: bool = True,
-    direct_min_site_localizations: int = 1,
+    direct_min_site_localizations: float = 1,
     direct_min_site_evidence: float = 0.0,
     grid_points_nm: np.ndarray | None = None,
     symmetrize_180: bool = True,
@@ -5238,7 +5251,7 @@ def align_picked_origamis(
         raise ValueError("G5M sigma bounds must be positive and ordered minimum to maximum.")
     if use_g5m and (g5m_min_locs < 1 or g5m_max_rounds_without_best_bic < 1):
         raise ValueError("G5M minimum localizations and BIC patience must be at least 1.")
-    if direct_min_site_localizations < 1 or not 0.0 <= direct_min_site_evidence <= 1.0:
+    if not np.isfinite(direct_min_site_localizations) or direct_min_site_localizations <= 0 or not 0.0 <= direct_min_site_evidence <= 1.0:
         raise ValueError("Direct assignment requires a positive site count and site prominence from 0 to 1.")
 
     if grid_points_nm is None:
@@ -5392,7 +5405,7 @@ def align_picked_origamis(
         g5m_min_locs=int(g5m_min_locs),
         g5m_max_rounds_without_best_bic=int(g5m_max_rounds_without_best_bic),
         site_match_radius_nm=float(site_radius_nm),
-        direct_min_site_localizations=int(direct_min_site_localizations),
+        direct_min_site_localizations=float(direct_min_site_localizations),
         direct_min_site_evidence=float(direct_min_site_evidence),
         rejected_candidate_count=rejected,
         symmetrized_180=bool(symmetrize_180),

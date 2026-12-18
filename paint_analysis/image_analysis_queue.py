@@ -207,8 +207,10 @@ class ImageAnalysisQueue:
                             summary = process(directory, run, stop, report)
                         del run
                     job["summary"] = summary
+                    completed_message = ("Complete; fast-opening save failed: " + summary['completed_analysis_save_error']
+                                         if summary.get('completed_analysis_save_error') else "Complete")
                     job.update(status="paused" if summary.get("paused") else "completed",
-                               message="Paused; tile checkpoints retained" if summary.get("paused") else "Complete")
+                               message="Paused; tile checkpoints retained" if summary.get("paused") else completed_message)
                     self.save()
                     self.write_summary()
                     notify(index, deepcopy(job))

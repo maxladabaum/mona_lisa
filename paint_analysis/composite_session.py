@@ -59,6 +59,11 @@ def save_reconstruction_session(path, source, results, configuration, exclusions
     try:
         with _progress_heartbeat(progress) as report, ZipFile(temporary, 'w', compression=ZIP_STORED, allowZip64=True) as archive:
             settings = CompositeSettings(**configuration['settings'])
+            fiducial_references = {}
+            if settings.fiducial_normalization:
+                from fiducial_normalization import prepare_fiducial_references
+                fiducial_references = prepare_fiducial_references(source, results, configuration['mappings'], settings,
+                    configuration.get('rgb_batch_manifest'), grids, report)
             source = _reconstruction_source(source, results, list(results), settings, report)
             records = []
             for number, (name, result) in enumerate(results.items()):
@@ -77,10 +82,40 @@ def save_reconstruction_session(path, source, results, configuration, exclusions
                 # Omit images, candidate crops, probability matrices and classification state.
                 small_params = {key: params[key] for key in (
                     'rows', 'columns', 'spacing_x_nm', 'spacing_y_nm', 'mirror_all_templates',
-                    'mirror_template_y', '_checkpoint_preview') if key in params}
+                    'mirror_template_y', '_checkpoint_preview', '_combined_source_gap_nm') if key in params}
                 small_params['_reconstruction_grid_nm'] = np.asarray(grids[name]).tolist()
                 small_params['_reconstruction_exclusions_nm'] = np.asarray(exclusions.get(name, ())).reshape(-1, 2).tolist()
-                records.append(dict(name=name, params=small_params))
+                record = dict(name=name, params=small_params)
+                reference = fiducial_references.get(name, result.get('fiducial_reference'))
+                if reference is not None:
+                    from fiducial_normalization import reference_record
+                    record['fiducial_reference'] = reference_record(reference)
+                if hasattr(picks, 'aligned_regions') or result.get('inspection_density') is not None:
+                    from reconstruction_inspector import measured_density
+                    if report:
+                        report(f'Saving aligned-density preview for {name}…')
+                    density = measured_density(result, np.asarray(grids[name]))
+                    if density is not None:
+                        with archive.open(f'{number}_inspection.npy', 'w', force_zip64=True) as stream:
+                            np.save(stream, density['image'], allow_pickle=False)
+                        record['inspection_density'] = dict(extent=list(density['extent']),
+                                                             symmetrized=bool(density.get('symmetrized', False)))
+                        from origami_signal_counts import aligned_signal_counts, counts_record
+                        try:
+                            counts = aligned_signal_counts(result, density, region={key: getattr(settings, key)
+                                for key in ('left_nm', 'top_nm', 'width_nm', 'height_nm')})
+                            record['inspection_counts'] = counts_record(counts)
+                        except ValueError as exc:
+                            record['inspection_counts_error'] = str(exc)
+                for key in ('logical_model', 'digital_pixel_model'):
+                    model = params.get(key)
+                    if model:
+                        small_params[key] = {field: np.asarray(model[field]).tolist() for field in
+                            ('active_bits', 'physical_shape', 'alignment_cells') if model.get(field) is not None}
+                        for field in ('bit_physical_cells', 'bit_cells'):
+                            if model.get(field) is not None:
+                                small_params[key][field] = [np.asarray(group).tolist() for group in model[field]]
+                records.append(record)
             if report:
                 report(f'Saving source coordinates: 0/{len(source):,} (0%)')
             with archive.open('source.npy', 'w', force_zip64=True) as stream:
@@ -169,6 +204,33 @@ def load_reconstruction_session(path, progress=None):
                     raise ValueError(f'Missing saved template grid for {name}.')
             results[name] = dict(params=params, picks=SimpleNamespace(
                 rectangle_corners_nm=corners, accepted_mask=np.ones(len(corners), dtype=bool), candidate_indices=indices))
+            results[name]['fiducial_source_unavailable'] = True
+            if record.get('fiducial_reference') is not None:
+                reference = record['fiducial_reference']
+                counts, sites = np.asarray(reference['counts'], float), np.asarray(reference['sites_nm'], float)
+                radius = float(reference['radius_nm'])
+                if (sites.ndim != 2 or sites.shape[1] != 2 or not len(sites) or not np.isfinite(sites).all()
+                        or counts.shape != (len(indices), len(sites)) or not np.isfinite(counts).all() or np.any(counts < 0)
+                        or not np.array_equal(reference['candidate_ids'], indices) or not np.isfinite(radius) or radius <= 0):
+                    raise ValueError(f'Invalid saved fiducial reference for {name}.')
+                results[name]['fiducial_reference'] = dict(reference, counts=counts, sites_nm=sites, candidate_ids=indices)
+            if record.get('inspection_density') is not None:
+                with archive.open(f'{number}_inspection.npy') as stream:
+                    image = np.load(stream, allow_pickle=False)
+                metadata = record['inspection_density']
+                extent = np.asarray(metadata['extent'], dtype=float)
+                if (image.ndim != 2 or image.size > 4_000_000 or not np.isfinite(image).all()
+                        or extent.shape != (4,) or not np.isfinite(extent).all()
+                        or extent[0] >= extent[1] or extent[2] >= extent[3]):
+                    raise ValueError(f'Invalid saved aligned-density preview for {name}.')
+                results[name]['inspection_density'] = dict(image=image, extent=tuple(extent),
+                    symmetrized=bool(metadata.get('symmetrized', False)))
+                if record.get('inspection_counts') is not None:
+                    from origami_signal_counts import aligned_signal_counts
+                    results[name]['inspection_counts'] = record['inspection_counts']
+                    saved_counts = record['inspection_counts']
+                    # Validate observations against the same saved accepted IDs and bounds.
+                    aligned_signal_counts(results[name], results[name]['inspection_density'], region=saved_counts.get('region'))
         if not results:
             raise ValueError('Reconstruction session contains no identified templates.')
         configuration = document['configuration']
@@ -189,7 +251,8 @@ def load_reconstruction_session(path, progress=None):
                                 origami_custom_templates=[], origami_composite_configuration=configuration,
                                 origami_multi_template_unclassified_count=document['unclassified_count'],
                                 origami_loaded_source_path=document['source_path'], origami_identification_running=False,
-                                origami_identification_baseline=None, reconstruction_path=str(Path(path).resolve()), reconstruction_region=region)
+                                origami_identification_baseline=None, reconstruction_path=str(Path(path).resolve()), reconstruction_region=region,
+                                reconstruction_analysis_sources=configuration.get('analysis_sources', []))
     if progress:
         progress('Reconstruction session loaded; saved RGB mappings restored.')
     return owner

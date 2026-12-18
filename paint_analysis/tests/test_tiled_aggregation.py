@@ -8,7 +8,7 @@ import pytest
 
 from analysis_session import load_analysis_session, save_analysis_session
 from origami_analysis import concatenate_origami_pick_results
-from tiled_aggregation import StreamingTileResults, SEQUENCE_PARAMS, _Rows
+from tiled_aggregation import StreamingTileResults, SEQUENCE_PARAMS, DISK_SEQUENCE_PARAMS, _Rows
 from test_tile_checkpoint import run_fixture
 
 
@@ -26,6 +26,103 @@ def equal(left, right):
             equal(a, b)
     else:
         assert left == right or (isinstance(left, float) and np.isnan(left) and np.isnan(right))
+
+
+@pytest.mark.parametrize('multi', [False, True])
+@pytest.mark.parametrize('mapped', [False, True])
+def test_projected_checkpoints_preserve_aggregate_and_skip_unused_arrays(tmp_path, monkeypatch, multi, mapped):
+    import json
+    from zipfile import ZipFile
+    from tile_checkpoint import TileCheckpoint
+
+    live, _, original = run_fixture()
+    records = live._analysis_record_types()
+    checkpoint = TileCheckpoint(tmp_path, 'projection', records,
+                                array_cache_dir=tmp_path / 'decode' if mapped else None)
+    bounds = (0, 1, 0, 1)
+    mode = 'multi' if multi else 'single'
+    expected_writer = StreamingTileResults(tmp_path / 'expected', multi)
+    actual_writer = StreamingTileResults(tmp_path / 'actual', multi)
+    checkpoint.manifest_filter = actual_writer.project_checkpoint
+    opened = []
+    original_open = ZipFile.open
+
+    def track_open(archive, member, *args, **kwargs):
+        opened.append(getattr(member, 'filename', member))
+        return original_open(archive, member, *args, **kwargs)
+
+    for index in range(3):
+        payload = deepcopy(original)
+        for item in payload['templates']:
+            # The first populated reference may arrive after an empty tile.
+            item['picks'].alignment_reference_image = (np.empty((0, 0)) if index == 0
+                                                       else np.full((10, 10), index, dtype=float))
+            item['params']['static_only'] = np.full((100, 100), index, dtype=float)
+        if index == 2 and multi:
+            # Shared metadata outside the pruned branch must remain complete.
+            payload['unclassified_details'] = [{'shared_params': payload['templates'][0]['params'],
+                                                'shared_picks': payload['templates'][0]['picks']}]
+        if not multi:
+            payload = dict(picks=payload['templates'][0]['picks'], core_count=12)
+        payload['params'] = {'unused': np.ones((150, 150)),
+                             'same_templates': payload.get('templates', [])}
+        checkpoint.save(index, bounds, mode, payload)
+        before = checkpoint.path(index).read_bytes()
+        with ZipFile(checkpoint.path(index)) as archive:
+            manifest = json.loads(archive.read('manifest.json'))
+        nodes = manifest['nodes']
+        root = dict(nodes[manifest['root']['ref']]['values'])
+        saved_payload = dict(nodes[root['payload']['ref']]['values'])
+        ignored_params = dict(nodes[saved_payload['params']['ref']]['values'])
+        ignored_file = nodes[ignored_params['unused']['ref']]['file']
+        static_file = None
+        if multi and index == 1:
+            item_ref = nodes[saved_payload['templates']['ref']]['values'][0]
+            item_fields = dict(nodes[item_ref['ref']]['values'])
+            params = dict(nodes[item_fields['params']['ref']]['values'])
+            static_file = nodes[params['static_only']['ref']]['file']
+        expected_writer.append(payload)
+        opened.clear()
+        with monkeypatch.context() as patch:
+            patch.setattr(ZipFile, 'open', track_open)
+            projected = checkpoint.load(index, bounds, mode)
+        assert projected is not None
+        assert ignored_file not in opened
+        if static_file is not None:
+            assert static_file not in opened
+        actual_writer.append(projected)
+        assert checkpoint.path(index).read_bytes() == before
+
+    expected, actual = expected_writer.finish(), actual_writer.finish()
+    # Serialization covers every dataclass field and nested/shared metadata.
+    save_analysis_session(tmp_path / 'expected.paintanalysis', expected)
+    save_analysis_session(tmp_path / 'actual.paintanalysis', actual)
+    def plain(value):
+        from dataclasses import is_dataclass, asdict
+        if is_dataclass(value):
+            return plain(asdict(value))
+        if isinstance(value, dict):
+            return {k: plain(v) for k, v in value.items()}
+        if isinstance(value, (tuple, list)):
+            return type(value)(plain(v) for v in value)
+        return value
+    equal(plain(load_analysis_session(tmp_path / 'expected.paintanalysis', records)),
+          plain(load_analysis_session(tmp_path / 'actual.paintanalysis', records)))
+
+
+def test_projected_checkpoint_still_validates_template_geometry(tmp_path):
+    from tile_checkpoint import TileCheckpoint
+    live, _, payload = run_fixture()
+    writer = StreamingTileResults(tmp_path / 'cache', multi=True)
+    writer.append(payload)
+    second = deepcopy(payload)
+    second['templates'][0]['picks'].template_points_nm += 1
+    store = TileCheckpoint(tmp_path, 'geometry', live._analysis_record_types())
+    store.save(1, (0, 1, 0, 1), 'multi', second)
+    store.manifest_filter = writer.project_checkpoint
+    restored = store.load(1, (0, 1, 0, 1), 'multi')
+    with pytest.raises(ValueError, match='same theoretical template'):
+        writer.append(restored)
 
 
 def test_streamed_results_match_in_memory_merge_and_save_load(tmp_path):
@@ -49,7 +146,11 @@ def test_streamed_results_match_in_memory_merge_and_save_load(tmp_path):
         for key in SEQUENCE_PARAMS:
             if key in payload['templates'][index]['params']:
                 expected_values = tuple(payload['templates'][index]['params'][key]) + tuple(second['templates'][index]['params'][key])
-                equal(expected_values, item['params'][key])
+                if key in DISK_SEQUENCE_PARAMS:
+                    assert isinstance(item['params'][key], np.memmap)
+                    np.testing.assert_equal(item['params'][key], expected_values)
+                else:
+                    equal(expected_values, item['params'][key])
     path = tmp_path / 'combined.paintanalysis'
     save_analysis_session(path, actual)
     reopened = load_analysis_session(path, live._analysis_record_types())
@@ -216,7 +317,7 @@ def test_shared_alignment_written_once_for_120_templates(tmp_path):
         merged = writer.finish()
         images = [item['picks'].alignment_candidate_images for item in merged['templates']]
         assert all(image is images[0] for image in images)
-        assert len(list(writer.directory.glob('*/alignment_candidate_images.bin'))) == 1
+        assert not list(writer.directory.glob('*/*.bin'))
         np.testing.assert_equal(images[0], original['picks'].alignment_candidate_images)
 
 
@@ -320,6 +421,7 @@ def test_first_template_reports_detail_before_completion(tmp_path):
     _, _, payload = run_fixture()
     events = []
     with StreamingTileResults(tmp_path, multi=True) as writer:
+        writer.append(payload)
         writer.append(payload)
         writer.finish(progress=lambda done, total: events.append(('complete', done)),
                       status=lambda current, total, message: events.append(('detail', current, message)))
@@ -548,3 +650,289 @@ def test_partial_tile_index_writes_only_requested_source_rows(tmp_path):
         np.testing.assert_array_equal(indices, [1, 3])
         np.testing.assert_array_equal(offsets, [0, 0, 2, 2])
         assert (writer.directory / 'tile-source-index.bin').stat().st_size == 2 * 8
+
+
+@pytest.mark.parametrize('tiles', [1, 3])
+def test_combined_histories_use_bounded_mappings_and_repeat_finish(tmp_path, monkeypatch, tiles):
+    _, _, payload = run_fixture()
+    original = np.memmap
+    paths = []
+    def mapped(path, *args, **kwargs):
+        paths.append(path)
+        return original(path, *args, **kwargs)
+    monkeypatch.setattr(np, 'memmap', mapped)
+    with StreamingTileResults(tmp_path, multi=True) as writer:
+        for _ in range(tiles):
+            writer.append(payload)
+        result = writer.finish()
+        assert len(paths) <= 3  # Shared inputs, packed histories, unclassified centers.
+        again = writer.finish()
+        for actual, second, source in zip(result['templates'], again['templates'], payload['templates']):
+            expected = concatenate_origami_pick_results([source['picks']] * tiles)
+            for field in fields(expected):
+                equal(getattr(expected, field.name), getattr(actual['picks'], field.name))
+                equal(getattr(expected, field.name), getattr(second['picks'], field.name))
+        assert not list(writer.directory.glob('*/*.bin'))
+
+
+def test_partial_source_index_uses_temporary_ssd_buckets_and_throttles_progress(tmp_path, monkeypatch):
+    import pandas as pd
+    import session_cache
+    from pathlib import Path
+    fast_parent = tmp_path / 'ssd'
+    monkeypatch.setattr(session_cache, '_fast_cache_parent', lambda *args, **kwargs: fast_parent)
+    lattice = [(x, x + 1, y, y + 1) for y in range(3) for x in range(5)]
+    rng = np.random.default_rng(142)
+    points = rng.uniform(-1, 7, (3000, 2))
+    table = pd.DataFrame(points, columns=['x', 'y'])
+    selected_tiles = [1, 4, 8]
+    updates = []
+    with StreamingTileResults(tmp_path / 'external', multi=False) as writer:
+        indices, offsets = writer.tile_index(table, 1, lattice, chunk_size=3,
+                                             included_tiles=selected_tiles,
+                                             progress=lambda *values: updates.append(values))
+        assert Path(indices.filename).parent == writer.directory
+        for index, (x0, x1, y0, y1) in enumerate(lattice):
+            expected = (np.flatnonzero((points[:, 0] >= x0) & (points[:, 0] < x1)
+                                      & (points[:, 1] >= y0) & (points[:, 1] < y1))
+                        if index in selected_tiles else [])
+            np.testing.assert_array_equal(indices[offsets[index]:offsets[index + 1]], expected)
+        assert not list(fast_parent.iterdir())
+    assert len(updates) <= 101
+    assert updates[-1] == (2 * len(table), 2 * len(table))
+    assert not indices.flags.writeable
+
+
+def test_source_index_error_removes_ssd_buckets(tmp_path, monkeypatch):
+    import pandas as pd
+    import session_cache
+    fast_parent = tmp_path / 'ssd'
+    monkeypatch.setattr(session_cache, '_fast_cache_parent', lambda *args, **kwargs: fast_parent)
+    def fail(*args):
+        raise RuntimeError('cancelled lookup')
+    with StreamingTileResults(tmp_path / 'external', multi=False) as writer:
+        with pytest.raises(RuntimeError, match='cancelled lookup'):
+            writer.tile_index(pd.DataFrame({'x': [0.5], 'y': [0.5]}), 1, [(0, 1, 0, 1)], progress=fail)
+    assert not list(fast_parent.iterdir())
+
+
+def test_ssd_packing_reads_shared_chunks_once_in_source_order_and_releases_last_view(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from pathlib import Path
+    import tiled_aggregation
+    from tiled_aggregation import _SharedRows
+    fast_parent = tmp_path / 'ssd'
+    monkeypatch.setattr(tiled_aggregation, 'working_cache_parent', lambda *args: fast_parent)
+    writer = StreamingTileResults(tmp_path / 'external', multi=True)
+    a = _SharedRows(writer.directory / 'a.bin', writer.store, writer.finished_rows)
+    b = _SharedRows(writer.directory / 'b.bin', writer.store, writer.finished_rows)
+    shared = np.arange(600_000, dtype=np.int64).reshape(-1, 2)
+    tail_a = np.arange(40, dtype=np.int64).reshape(-1, 2)
+    tail_b = -tail_a
+    with writer.store.writing():
+        memo = {}
+        a.append(shared, memo)
+        b.append(shared, memo)
+    with writer.store.writing():
+        memo = {}
+        a.append(tail_a, memo)
+        b.append(tail_b, memo)
+    writer.names = ['a', 'b']
+    writer.templates = [dict(picks=SimpleNamespace(rows={'data': row}), numeric_sequences={}) for row in (a, b)]
+    original_open = Path.open
+    reads = []
+    class Reader:
+        def __init__(self, stream):
+            self.stream = stream
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            self.stream.close()
+        def seek(self, offset):
+            return self.stream.seek(offset)
+        def read(self, size):
+            assert size <= 4 * 1024 * 1024
+            reads.append((self.stream.tell(), size))
+            return self.stream.read(size)
+    def opened(path, *args, **kwargs):
+        if path == writer.store.path and args[0] == 'rb':
+            assert kwargs.get('buffering') == 0
+        stream = original_open(path, *args, **kwargs)
+        return Reader(stream) if path == writer.store.path and args[0] == 'rb' else stream
+    progress = []
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, 'open', opened)
+        writer._pack_row_histories(None, lambda done, total, message: progress.append((done, total)))
+    result_a, result_b = a.finish(), b.finish()
+    np.testing.assert_array_equal(result_a, np.concatenate([shared, tail_a]))
+    np.testing.assert_array_equal(result_b, np.concatenate([shared, tail_b]))
+    assert [offset for offset, _ in reads] == sorted(offset for offset, _ in reads)
+    assert sum(size for _, size in reads) == shared.nbytes + tail_a.nbytes + tail_b.nbytes
+    assert progress[0][0] == 0
+    assert progress[-1][0] == progress[-1][1] == 2 * shared.nbytes + tail_a.nbytes + tail_b.nbytes
+    assert all(a[0] <= b[0] for a, b in zip(progress, progress[1:]))
+    folder = Path(result_a.filename).parent
+    assert folder.parent == fast_parent
+    assert not result_a.flags.writeable and not result_b.flags.writeable
+    view = np.asarray(result_a)[::2]
+    # Repeated finalization must reuse arrays, without truncating live mappings.
+    writer._pack_row_histories(None)
+    assert a.finish() is result_a
+    del writer, a, b, result_a, result_b
+    gc.collect()
+    assert folder.exists()
+    np.testing.assert_array_equal(view, np.concatenate([shared, tail_a])[::2])
+    del view
+    gc.collect()
+    assert not folder.exists()
+
+
+def test_source_order_merge_is_lazy_and_preserves_shared_and_cross_source_destinations():
+    from pathlib import Path
+    from tiled_aggregation import _ArrayRef, _source_ordered_ranges
+    dtype = np.dtype('u1')
+    other = Path('other.bin')
+    chunks = [
+        _ArrayRef(0, (2,), dtype),
+        _ArrayRef(0, (3,), dtype, other),
+        _ArrayRef(64, (0,), dtype),
+        _ArrayRef(128, (1,), dtype),
+    ]
+    plans = [('a', 100, None, dtype, chunks),
+             ('b', 200, None, dtype, [chunks[0], _ArrayRef(64, (2,), dtype)])]
+    assert list(_source_ordered_ranges(plans, None)) == [
+        (0, 2, [100, 200]), (64, 2, [202]), (128, 1, [105])]
+    assert list(_source_ordered_ranges(plans, other)) == [(0, 3, [102])]
+
+    visited = []
+    def large_history():
+        for index in range(300_000):
+            visited.append(index)
+            yield _ArrayRef(index * 64, (1,), dtype)
+    ranges = _source_ordered_ranges([('a', 0, None, dtype, large_history())], None)
+    assert next(ranges) == (0, 1, [0])
+    assert len(visited) <= 2  # No per-chunk index or eager sort for huge runs.
+
+
+def test_copy_reports_advancing_bytes_within_same_percentage(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import itertools
+    import tiled_aggregation
+    from tiled_aggregation import _SharedRows
+    monkeypatch.setattr(tiled_aggregation, 'working_cache_parent', lambda directory, *args: directory)
+    clock = itertools.count(step=1.1)
+    monkeypatch.setattr(tiled_aggregation.time, 'monotonic', lambda: next(clock))
+    with StreamingTileResults(tmp_path, multi=False) as writer:
+        rows = _SharedRows(writer.directory / 'data', writer.store, writer.finished_rows)
+        for values in (np.zeros(10_000, dtype='u1'), np.ones(1, dtype='u1'), np.ones(1, dtype='u1')):
+            with writer.store.writing():
+                rows.append(values, {})
+        writer.templates = [dict(picks=SimpleNamespace(rows={'data': rows}), numeric_sequences={})]
+        updates = []
+        writer._pack_row_histories(None, lambda done, total, message: updates.append((done, total)))
+        assert (10_000, 10_002) in updates
+        assert (10_001, 10_002) in updates  # Both are 99%, but bytes advanced.
+        np.testing.assert_array_equal(rows.finish()[-2:], [1, 1])
+
+
+@pytest.mark.parametrize('sharded', [False, True])
+def test_large_merge_crosses_old_fallback_threshold_without_scattered_reads(tmp_path, monkeypatch, sharded):
+    """Reproduce the 900-tile run's >250k chunks, with small deterministic data."""
+    import io
+    from pathlib import Path
+    from types import SimpleNamespace
+    import tiled_aggregation
+    from tiled_aggregation import _ArrayRef, _SharedRows
+
+    tile_count, history_count = 900, 280
+    assert tile_count * history_count > 250_000
+    matrix = np.arange(tile_count * history_count, dtype='<u4').reshape(tile_count, history_count)
+    dtype = matrix.dtype
+    monkeypatch.setattr(tiled_aggregation, 'working_cache_parent', lambda *args: tmp_path / 'ssd')
+    with StreamingTileResults(tmp_path / 'checkpoint', multi=True) as writer:
+        sources = ([writer.directory / 'lane-0.bin', writer.directory / 'lane-1.bin']
+                   if sharded else [writer.store.path])
+        for lane, source in enumerate(sources):
+            source.write_bytes(matrix[lane::len(sources)].tobytes())
+        histories = []
+        for column in range(history_count):
+            rows = _SharedRows(writer.directory / str(column), writer.store, writer.finished_rows)
+            rows.shape, rows.dtype = (), dtype
+            rows.chunks = [
+                _ArrayRef((tile // len(sources) * history_count + column) * dtype.itemsize,
+                          (1,), dtype, sources[tile % len(sources)] if sharded else None)
+                for tile in range(tile_count)]
+            histories.append(rows)
+        writer.templates = [dict(picks=SimpleNamespace(rows={'values': rows}), numeric_sequences={})
+                            for rows in histories]
+
+        read_bytes = dict.fromkeys(sources, 0)
+        last_end = dict.fromkeys(sources, 0)
+        original_open = Path.open
+        class Reader:
+            def __init__(self, source, stream):
+                self.source, self.stream = source, stream
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                self.stream.close()
+            def seek(self, offset):
+                assert offset >= last_end[self.source], 'Large merge reread earlier source data'
+                return self.stream.seek(offset)
+            def read(self, size):
+                block = self.stream.read(size)
+                read_bytes[self.source] += len(block)
+                last_end[self.source] = self.stream.tell()
+                return block
+        def opened(path, *args, **kwargs):
+            stream = original_open(path, *args, **kwargs)
+            if path in sources and args and args[0] == 'rb':
+                assert isinstance(stream, io.FileIO), 'Tiny copies must not trigger buffered read-ahead'
+                return Reader(path, stream)
+            return stream
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, 'open', opened)
+            writer._pack_row_histories(None)
+        assert sum(read_bytes.values()) == matrix.nbytes
+        for column, rows in enumerate(histories):
+            np.testing.assert_array_equal(rows.finish(), matrix[:, column])
+
+
+def test_failed_ssd_pack_does_not_publish_partial_results_or_leave_working_files(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import tiled_aggregation
+    from tiled_aggregation import _SharedRows
+    fast_parent = tmp_path / 'ssd'
+    monkeypatch.setattr(tiled_aggregation, 'working_cache_parent', lambda *args: fast_parent)
+    with StreamingTileResults(tmp_path / 'external', multi=False) as writer:
+        rows = _SharedRows(writer.directory / 'a.bin', writer.store, writer.finished_rows)
+        for _ in range(2):
+            with writer.store.writing():
+                rows.append(np.arange(2000), {})
+        writer.names = ['single']
+        writer.templates = [dict(picks=SimpleNamespace(rows={'a': rows}), numeric_sequences={})]
+        with writer.store.path.open('r+b') as stream:
+            stream.truncate(8)
+        with pytest.raises(OSError, match='Incomplete working array data'):
+            writer._pack_row_histories(None)
+        assert not writer.finished_rows
+        assert not list(fast_parent.iterdir())
+
+
+def test_finalization_diagnostics_are_bounded_per_template(tmp_path, monkeypatch):
+    from dataclasses import replace
+    import tiled_aggregation
+    _, _, payload = run_fixture()
+    source = payload['templates'][0]
+    payload['templates'] = [dict(source, name=str(index), picks=replace(source['picks'])) for index in range(240)]
+    payload['counts'] = np.ones(240, dtype=int)
+    events = []
+    monkeypatch.setattr(tiled_aggregation, 'record_diagnostic', lambda event, **details: events.append((event, details)))
+    monkeypatch.setattr(tiled_aggregation.time, 'monotonic', lambda: 1.)
+    with StreamingTileResults(tmp_path, multi=True) as writer:
+        writer.append(payload)
+        result = writer.finish()
+    opening = [details for event, details in events if event == 'aggregation_finalize']
+    assert len(opening) == 2 * 240
+    assert {details['index'] for details in opening} == set(range(240))
+    assert len(result['templates']) == 240

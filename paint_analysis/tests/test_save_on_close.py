@@ -11,9 +11,7 @@ from paint_analysis_gui import PaintAnalysisApp
 def test_close_prompts_for_existing_analysis(choice):
     app = SimpleNamespace(origami_multi_template_results={'A': {}},
                           _origami_analysis_io=Mock(), destroy=Mock())
-    with patch('paint_analysis_gui.messagebox.askyesnocancel', return_value=choice) as prompt, \
-         patch('paint_analysis_gui.latest_development_session_request', return_value=None), \
-         patch('paint_analysis_gui.set_next_startup_session'):
+    with patch('paint_analysis_gui.messagebox.askyesnocancel', return_value=choice) as prompt:
         PaintAnalysisApp._on_close(app)
     prompt.assert_called_once()
     if choice is True:
@@ -29,9 +27,7 @@ def test_only_successful_save_closes_without_prompting_again(error):
                           _close_after_analysis_save=True, _analysis_io_dialog=Mock(),
                           _remember_file_dialog_dir=Mock(), status=Mock(), destroy=Mock())
     with patch('paint_analysis_gui.messagebox.askyesnocancel') as prompt, \
-         patch('paint_analysis_gui.messagebox.showerror') as showerror, \
-         patch('paint_analysis_gui.latest_development_session_request', return_value=None), \
-         patch('paint_analysis_gui.set_next_startup_session'):
+         patch('paint_analysis_gui.messagebox.showerror') as showerror:
         PaintAnalysisApp._complete_origami_analysis_io(app, Path('saved.paintanalysis'), False, None, error)
     prompt.assert_not_called()
     assert app.destroy.call_count == (0 if error else 1)

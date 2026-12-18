@@ -28,7 +28,77 @@ def run_fixture():
     return live, run, payload
 
 
-def test_crash_after_first_tile_resumes_from_embedded_snapshot(tmp_path):
+def test_prefetch_overlaps_one_read_and_releases_after_interruption(tmp_path, monkeypatch):
+    from threading import Event, get_ident
+    bounds = (0, 1, 0, 1)
+    store = TileCheckpoint(tmp_path, 'prefetch', {})
+    for index in (2, 4, 7):
+        store.save(index, bounds, 'single', {'core_count': index})
+    original_read = store._read_tile_bytes
+    original_load = tile_checkpoint.load_analysis_session
+    ready = Event()
+    reads = []
+    caller = get_ident()
+
+    def read(index):
+        result = original_read(index)
+        reads.append((index, get_ident()))
+        if index == 4:
+            ready.set()
+        return result
+
+    def load(*args, **kwargs):
+        assert ready.wait(5), 'Next compressed tile was not read during current decoding'
+        assert kwargs['archive_data'] is not None
+        return original_load(*args, **kwargs)
+
+    monkeypatch.setattr(store, '_read_tile_bytes', read)
+    monkeypatch.setattr(tile_checkpoint, 'load_analysis_session', load)
+    with pytest.raises(RuntimeError, match='interrupted'):
+        with store.prefetch([2, 4, 7]):
+            assert store.load(2, bounds, 'single') == {'core_count': 2}
+            assert store.load(4, bounds, 'single') == {'core_count': 4}
+            raise RuntimeError('interrupted')
+    assert store._read_ahead is None
+    assert (2, caller) in reads
+    assert any(index == 4 and thread != caller for index, thread in reads)
+    assert sum(index == 4 for index, _ in reads) == 1
+    assert all(index in (2, 4, 7) for index, _ in reads)
+
+
+def test_prefetch_handles_missing_corrupt_skipped_and_foreign_tiles(tmp_path):
+    bounds = (0, 1, 0, 1)
+    store = TileCheckpoint(tmp_path, 'prefetch', {})
+    for index in (0, 1, 3, 4, 5):
+        store.save(index, bounds, 'single', {'core_count': index})
+    store.path(1).write_bytes(b'incomplete archive')
+    with store.prefetch(range(6)):
+        assert store.load(0, bounds, 'single') == {'core_count': 0}
+        assert store.load(1, bounds, 'single') is None
+        assert store.load(2, bounds, 'single') is None
+        assert store.load(3, bounds, 'single') == {'core_count': 3}
+        # Skipping a scheduled tile must not decode it as the requested tile.
+        assert store.load(5, bounds, 'single') == {'core_count': 5}
+        assert store.load(4, (9, 10, 0, 1), 'single') is None
+    assert store._read_ahead is None
+
+
+def test_prefetch_streams_large_archives_and_propagates_disk_errors(tmp_path, monkeypatch):
+    from pathlib import Path
+    store = TileCheckpoint(tmp_path, 'prefetch', {})
+    with store.path(0).open('wb') as stream:
+        stream.truncate(64 * 1024 * 1024 + 1)
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, 'open', Mock(side_effect=AssertionError('Large archive was buffered')))
+        assert store._read_tile_bytes(0) is None
+    store.save(1, (0, 1, 0, 1), 'single', {})
+    monkeypatch.setattr(store, '_read_tile_bytes', Mock(side_effect=OSError(13, 'permission denied')))
+    with store.prefetch([1]):
+        with pytest.raises(OSError, match='permission denied'):
+            store.load(1, (0, 1, 0, 1), 'single')
+
+
+def test_crash_after_first_tile_resumes_from_embedded_snapshot(tmp_path, monkeypatch):
     live, run, payload = run_fixture()
     live._identify_origami_worker = Mock(side_effect=[('origami_multi_picks', deepcopy(payload)), RuntimeError('simulated crash')])
     with pytest.raises(RuntimeError, match='simulated crash'):
@@ -54,6 +124,8 @@ def test_crash_after_first_tile_resumes_from_embedded_snapshot(tmp_path):
     assert all(item['params']['identification_generation'] == 99 for item in actual['templates'])
     # Once all tiles are saved, even a crash during aggregation loses no tile work.
     resumed._identify_origami_worker = Mock(side_effect=AssertionError('Recomputed a completed tile'))
+    monkeypatch.setattr(np, 'column_stack', Mock(side_effect=AssertionError(
+        'Gathered source coordinates for an already saved tile')))
     _, again = resumed._checkpointed_tiled_worker(tmp_path, recovered)
     np.testing.assert_array_equal(again['counts'], actual['counts'])
     for left, right in zip(actual['templates'], again['templates']):
@@ -307,3 +379,68 @@ def test_load_checkpoint_partial_choice_routes_with_limit(tmp_path):
     live._resume_tiled_checkpoint = Mock()
     live._complete_origami_analysis_io(tmp_path / 'run.paintanalysis', True, run, None)
     live._resume_tiled_checkpoint.assert_called_once_with(tmp_path, run, preview_only=True, window_limit=3)
+
+
+@pytest.mark.parametrize('preview_only', [False, True])
+def test_folder_loading_defers_snapshot_render_until_tiles_are_loaded(tmp_path, preview_only):
+    live, run, _ = run_fixture()
+    live._install_origami_analysis = Mock()
+    live._start_tiled_checkpoint = Mock()
+    live._set_origami_step_progress = Mock()
+    live._remember_file_dialog_dir = Mock()
+    for name in ('origami_identify_button', 'origami_tiled_button',
+                 'origami_n_tiles_button', 'origami_random_roi_button'):
+        setattr(live, name, Mock())
+    live._resume_tiled_checkpoint(tmp_path, run, preview_only=preview_only)
+    live._install_origami_analysis.assert_called_once_with(run['analysis'], render=False)
+    if preview_only:
+        live._start_tiled_checkpoint.assert_called_once_with(tmp_path, run, completed_only=True, window_limit=None)
+    else:
+        live._start_tiled_checkpoint.assert_called_once_with(tmp_path, run)
+
+
+@pytest.mark.parametrize('reverse_order', [False, True])
+def test_complete_preview_skips_unused_source_index_and_preserves_full_context(tmp_path, monkeypatch, reverse_order):
+    import pandas as pd
+    from tiled_aggregation import StreamingTileResults
+    live, run, payload = run_fixture()
+    context = run['context']
+    # Full-field context includes source points outside the classified lattice.
+    extra = context['source_locs'].iloc[:1].copy()
+    extra['x'] = 9000.
+    context['source_locs'] = pd.concat([context['source_locs'], extra])
+    if reverse_order:
+        context['tile_indices'] = context['tile_indices'][::-1]
+    store = TileCheckpoint(tmp_path, run['run_id'], live._analysis_record_types())
+    for index in context['tile_indices']:
+        store.save(int(index), context['tile_lattice'][index], 'multi', deepcopy(payload))
+    before = {path.name: path.read_bytes() for path in tmp_path.glob('*.paintanalysis')}
+    monkeypatch.setattr(StreamingTileResults, 'tile_index', Mock(side_effect=AssertionError('Unused source index built')))
+    monkeypatch.setattr(StreamingTileResults, 'source_table', Mock(side_effect=AssertionError('Full source table copied')))
+    live._identify_origami_worker = Mock(side_effect=AssertionError('Recomputed a saved tile'))
+    _, actual = live._checkpointed_tiled_worker(tmp_path, run, completed_only=True)
+    assert actual['locs'] is context['source_locs']
+    np.testing.assert_array_equal(actual['points_nm'], context['source_locs'][['x', 'y']].to_numpy() * context['pixelsize'])
+    np.testing.assert_array_equal(actual['counts'], [24, 24])
+    assert actual['params']['_checkpoint_preview'] == {'completed': 2, 'planned': 2}
+    assert before == {path.name: path.read_bytes() for path in tmp_path.glob('*.paintanalysis')}
+
+
+@pytest.mark.parametrize('missing', ['absent', 'corrupt'])
+def test_incomplete_preview_still_locates_only_loaded_source_rows(tmp_path, monkeypatch, missing):
+    from tiled_aggregation import StreamingTileResults
+    live, run, payload = run_fixture()
+    store = TileCheckpoint(tmp_path, run['run_id'], live._analysis_record_types())
+    store.save(0, run['context']['tile_lattice'][0], 'multi', deepcopy(payload))
+    if missing == 'corrupt':
+        store.path(1).write_bytes(b'interrupted archive')
+    original = StreamingTileResults.tile_index
+    indexed = []
+    def track(writer, *args, **kwargs):
+        indexed.append(kwargs['included_tiles'])
+        return original(writer, *args, **kwargs)
+    monkeypatch.setattr(StreamingTileResults, 'tile_index', track)
+    _, actual = live._checkpointed_tiled_worker(tmp_path, run, completed_only=True)
+    assert indexed == [[0]]
+    assert actual['points_nm'][:, 0].max() < 1800.
+    assert actual['params']['_checkpoint_preview'] == {'completed': 1, 'planned': 2}

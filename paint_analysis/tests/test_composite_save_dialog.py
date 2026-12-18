@@ -32,12 +32,13 @@ def test_modal_session_dialog_stays_until_terminal_event(fail, loading):
         def destroy(self): calls.append('destroy')
 
     window = SimpleNamespace(busy=True, events=queue.Queue(), status=SimpleNamespace(set=statuses.append),
+                             analysis_pool=None, restore_analysis_sources=lambda specs: None,
                              after=lambda *args: 'timer', poll=lambda: None)
     guard = window_method('prevent_close_during_session_io', {})
     window.prevent_close_during_session_io = lambda: guard(window)
     finish = window_method('finish_session_dialog', {})
     window.finish_session_dialog = lambda: finish(window)
-    show = window_method('show_session_dialog', dict(tk=SimpleNamespace(Toplevel=Widget),
+    show = window_method('show_session_dialog', dict(WorkspaceTab=Widget,
                                                  ttk=SimpleNamespace(Label=Widget, Progressbar=Widget)))
     show(window, loading=loading)
     assert window.session_io_busy
@@ -86,6 +87,7 @@ def test_configuration_failure_dismisses_loading_dialog_and_reports_error():
     def apply(config):
         raise ValueError('invalid settings')
     window = SimpleNamespace(busy=True, events=queue.Queue(), status=SimpleNamespace(set=lambda value: calls.append(value)),
+                             analysis_pool=None, restore_analysis_sources=lambda specs: None,
                              update_idletasks=lambda: None, apply_configuration=apply,
                              finish_session_dialog=lambda: calls.append('dismissed'),
                              after=lambda *args: 'timer', poll=lambda: None)

@@ -286,6 +286,18 @@ def test_stale_diagnostics_from_previous_run_are_not_saved():
     assert live._capture_origami_analysis()['diagnostics'] == {}
 
 
+def test_load_rebinds_saved_diagnostics_without_building_unused_review():
+    live = populate(app())
+    live._get_origami_review()
+    live.origami_latest_sweep = (live.origami_review_cache[0], {'saved': 'sweep'})
+    payload = live._capture_origami_analysis()
+    restored = app()
+    restored._get_origami_review = Mock(side_effect=AssertionError('Built an unused candidate audit'))
+    restored._install_origami_analysis(payload, render=False)
+    restored._get_origami_review.assert_not_called()
+    assert restored._capture_origami_analysis()['diagnostics'] == payload['diagnostics']
+
+
 def test_load_invalidates_pending_display_updates():
     live = populate(app())
     live.origami_plot_option.set('Origami type counts')
@@ -508,3 +520,17 @@ def test_fiducial_color_picker_updates_overlay_and_cancel_preserves_color(monkey
     a._choose_origami_fiducial_color()
     assert a.origami_fiducial_color.get() == '#ff00ff'
     a._on_origami_geometry_color_selection.assert_called_once()
+
+
+def test_loaded_threshold_comes_from_result_parameters_not_stale_controls():
+    live = populate(app())
+    for entry in live.origami_multi_template_results.values():
+        entry['params']['min_site_localizations'] = 7.5
+    payload = live._capture_origami_analysis()
+    payload['settings']['origami_min_site_localizations'] = 15
+    restored = app()
+    restored._install_origami_analysis(payload, render=False)
+    assert restored.origami_min_site_localizations.get() == 7.5
+    for name, entry in live.origami_multi_template_results.items():
+        np.testing.assert_array_equal(restored.origami_multi_template_results[name]['picks'].accepted_mask,
+                                      entry['picks'].accepted_mask)

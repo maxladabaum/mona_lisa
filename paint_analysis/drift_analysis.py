@@ -13,32 +13,55 @@ def suppress_lattice_periodicity(
     pitch_camera_pixels: float,
     harmonics: int = 3,
     max_directions: int = 4,
+    *,
+    inplace: bool = False,
+    callback: Callable[[int], None] | None = None,
 ) -> np.ndarray:
-    """Remove detected lattice peaks while preserving nonperiodic image detail."""
+    """Remove lattice peaks with only one image's FFT workspace at a time.
+
+    By default the input is preserved and a float64 result is returned. RCC
+    uses ``inplace`` to reuse its disposable, writable floating-point stack.
+    The callback reports completed images across two passes (0 to 2 * N).
+    """
     pitch = float(pitch_camera_pixels)
     if not np.isfinite(pitch) or pitch <= 2.0:
         raise ValueError("RCC lattice pitch must be finite and greater than two camera pixels.")
     if harmonics < 1 or max_directions < 1:
         raise ValueError("Lattice harmonics and direction count must be positive.")
 
-    images = np.asarray(segments, dtype=float)
+    images = np.asarray(segments)
     if images.ndim != 3:
         raise ValueError("RCC segments must be a stack of two-dimensional images.")
-    _segment_count, height, width = images.shape
+    if inplace and (images.dtype.kind != "f" or not images.flags.writeable):
+        raise ValueError("In-place lattice suppression requires writable floating-point images.")
+    segment_count, height, width = images.shape
+    if not segment_count or not height or not width:
+        raise ValueError("RCC segments must contain nonempty images.")
     window = np.outer(
         signal.windows.tukey(height, alpha=0.04),
         signal.windows.tukey(width, alpha=0.04),
     )
 
-    centered = images - images.mean(axis=(1, 2), keepdims=True)
-    detection_spectra = np.fft.fftshift(
-        np.fft.fft2(centered * window, axes=(-2, -1)),
-        axes=(-2, -1),
-    )
     # Sum power, not complex spectra or images: power is invariant to the
     # translation-dependent Fourier phase, so drift cannot cancel a lattice
-    # direction during automatic orientation detection.
-    reference_spectrum = np.sum(np.abs(detection_spectra) ** 2, axis=0)
+    # direction during automatic orientation detection. Finish this pass before
+    # overwriting any image, so every segment contributes its original power.
+    reference_spectrum = np.zeros((height, width), dtype=float)
+    if callback is not None:
+        callback(0)
+    for index, image in enumerate(images):
+        centered = np.array(image, dtype=float, copy=True)
+        centered -= centered.mean()
+        centered *= window
+        spectrum = np.fft.fft2(centered)
+        power = np.abs(spectrum)
+        np.square(power, out=power)
+        reference_spectrum += power
+        del centered, spectrum, power
+        if callback is not None:
+            callback(index + 1)
+    reference_spectrum = np.fft.fftshift(reference_spectrum)
+    del window
     center_y, center_x = height // 2, width // 2
     yy, xx = np.mgrid[:height, :width]
     dy = yy - center_y
@@ -119,11 +142,20 @@ def suppress_lattice_periodicity(
     # Apply the learned notch to the unwindowed data. The taper is valuable
     # for locating compact spectral peaks, but applying a fixed camera-space
     # window to every segment would itself favor zero displacement.
-    spectra = np.fft.fftshift(np.fft.fft2(centered, axes=(-2, -1)), axes=(-2, -1))
-    filtered = np.fft.ifft2(
-        np.fft.ifftshift(spectra * notch_mask[None, :, :], axes=(-2, -1)),
-        axes=(-2, -1),
-    ).real
+    # Shift the mask once instead of copying each complex spectrum. Copy the
+    # real inverse into owned storage; returning .real views would retain the
+    # full complex stack, including its unused imaginary components.
+    notch_mask = np.fft.ifftshift(notch_mask)
+    filtered = images if inplace else np.empty(images.shape, dtype=float)
+    for index, image in enumerate(images):
+        centered = np.array(image, dtype=float, copy=True)
+        centered -= centered.mean()
+        spectrum = np.fft.fft2(centered)
+        spectrum *= notch_mask
+        filtered[index] = np.fft.ifft2(spectrum).real
+        del centered, spectrum
+        if callback is not None:
+            callback(segment_count + index + 1)
     return filtered
 
 
@@ -279,6 +311,7 @@ def undrift_rcc_with_lattice_suppression(
     lattice_pitch_nm: float,
     segmentation_callback: Callable[[int], None] | None = None,
     rcc_callback: Callable[[int], None] | None = None,
+    filtering_callback: Callable[[int], None] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Run Picasso RCC after suppressing spatial detail at the lattice scale."""
     from picasso import postprocess
@@ -294,8 +327,12 @@ def undrift_rcc_with_lattice_suppression(
         {"blur_method": "gaussian", "min_blur_width": 1},
         segmentation_callback,
     )
-    filtered_segments = suppress_lattice_periodicity(segments, float(lattice_pitch_nm) / pixel_size_nm)
+    filtered_segments = suppress_lattice_periodicity(
+        segments, float(lattice_pitch_nm) / pixel_size_nm,
+        inplace=True, callback=filtering_callback,
+    )
     shift_y, shift_x = _edge_safe_rcc(filtered_segments, 32, rcc_callback)
+    del filtered_segments, segments
 
     sample_times = (bounds[1:] + bounds[:-1]) / 2
     drift_x_spline = interpolate.InterpolatedUnivariateSpline(sample_times, shift_x, k=3)

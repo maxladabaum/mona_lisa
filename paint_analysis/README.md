@@ -14,6 +14,29 @@ Mona Lisa orientation diagnostics.
 
 ## Optional classification acceleration
 
+Step 2 alignment automatically uses up to four CPU worker processes for batches
+of at least eight origami candidates, including each window of a tiled run.
+Workers fit independent candidates using the same rotations, refinements,
+dark checks, and orientation rules, then return results in original candidate
+order. The process pool is reused across tiles; only small candidate batches
+are sent to workers, not the full localization table. Progress reports completed
+candidates. Pause/checkpoint behavior still operates at tile boundaries.
+
+Set `PAINT_ALIGNMENT_WORKERS=1` before launching to use serial alignment, or set
+it to another positive integer to choose a worker limit. The default is at most
+four, leaving one logical CPU available where possible. Native numerical
+libraries use one thread in each worker to avoid oversubscription. Small batches
+and `PAINT_CLASSIFICATION_COMPUTE=reference` remain serial. If worker startup or
+a process fails, that alignment retries serially. Extra processes require some
+additional RAM; the first parallel call includes process startup time.
+
+To measure serial versus parallel alignment with synthetic custom-template
+particles and verify identical poses, images, orientation decisions, and history:
+
+```sh
+python benchmark_alignment.py --candidates 50 --workers 1 2 4 --repeats 3 --output .gpu-results/alignment.json
+```
+
 The CPU and optional CUDA optimizations from `paint_analysis_dongsung` are
 available in the normal application. Normal launches use the optimized **CPU**
 backend and do not require CuPy. The current dark-group alignment checks,
@@ -52,8 +75,8 @@ python -m venv .gpu-venv
 
 `requirements-gpu.txt` retains the fork's CUDA 13 CuPy dependency. Launch with
 **run_paint_gpu.bat** for `auto`, or **run_paint_reference.bat** for comparison.
-These launchers keep runtime state and diagnostics in `.gpu-state` and disable
-automatic development-session restoration. Existing normal launchers are unchanged.
+These launchers keep runtime state and diagnostics in `.gpu-state`. Existing
+normal launchers are unchanged.
 Set `PAINT_CLASSIFICATION_LOG` to a JSONL path to record operation timings,
 backend counts, and stack traces for workers running longer than 30 seconds.
 
@@ -135,8 +158,11 @@ PSF-width, localization-precision, and channel columns are imported when present
 Nanometer coordinates and PSF widths are converted to Picasso pixel units using
 the companion YAML `Pixelsize`, or 130 nm/pixel when no metadata is available.
 Large CSV and HDF5 imports show determinate progress beneath the selected file
-name. CSV data is loaded in chunks into preallocated arrays to keep memory close
-to the final localization-table size.
+name. CSV imports use Arrow's parallel parser and read the file once. Only recognized
+localization columns are retained; parsed buffers are released column by column
+as writable arrays are prepared, avoiding a second full table in memory. Older
+environments without Arrow use the chunked pandas loader. The normal launcher
+installs Arrow automatically from `requirements.txt`.
 
 ## Save an ROI as a localization CSV
 
@@ -152,11 +178,30 @@ including points on the boundary. Coordinates stay in the original reference
 frame; the crop does not move the origin or renumber frames. Histogram filters
 and linking do not affect these exports.
 
+**Save Filtered ROI CSV**, directly below **Save Corrected ROI CSV**, exports the
+last applied histogram filter result within the current ROI. Click **Apply
+Histogram Filters** first; the export retains that result's frame range and
+enabled filters, using the selected raw, corrected, or linked map coordinates.
+Raw and corrected filtered exports preserve the original CSV fields and units.
+Linked filtered exports contain the aggregated event fields in Picasso pixel
+units. Changes to filter controls take effect after applying the filters again.
+
+ROI exports preserve original frame numbers, but their `Frames` metadata ends
+at the last saved frame plus one. For example, keeping frames 0–30,000 from a
+50,000-frame recording produces a 30,001-frame drift timeline. The original
+duration is retained separately as `Acquisition frames`. Loading older ROI
+exports applies the same correction in memory without rewriting their files;
+previously computed corrections with an overly long timeline should be rerun.
+
 For CSV inputs, the export retains every original column, column order, extra
 text fields, and coordinate units. Raw exports preserve the original field
 values; corrected exports replace only coordinate fields with corrected values.
-The original CSV must remain available. Export runs in the background and streams
-rows in chunks so it does not load another full copy of a large CSV. A companion
+The original CSV must remain available. Raw, corrected, and filtered exports use
+Arrow's streaming parser and CSV writer, retaining original text fields without
+converting the entire source into Python strings. Filtered exports reuse their
+selection across batches. Environments without Arrow use the pandas fallback.
+Export runs in the background and streams rows in chunks so it does not load
+another full copy of a large CSV. A companion
 YAML preserves pixel size, acquisition dimensions, and the selected ROI bounds.
 Reloading the subset opens the map at those ROI bounds, and the map toolbar Home
 button returns to that region. Original coordinates stay unchanged. Older exports
@@ -166,15 +211,52 @@ HDF5 inputs export the loaded numeric fields as a CSV in Picasso pixel units.
 An empty selection produces a header-only CSV. The source file is protected
 against overwriting.
 
-For development restarts, completing drift correction writes an app-owned HDF5
-session cache containing the loaded numeric localization table, corrected table,
-and drift trace. The next launch automatically restores the most recent valid
-session, and manually selecting the same source with the same drift settings uses
-the cache as well. Cache entries are keyed by the source path and correction
-settings and are rejected if the source file or an external drift file changes.
-They live under the machine-specific PaintAnalysis state directory, outside this
-repository. Set `PAINT_ANALYSIS_DISABLE_DEVELOPMENT_CACHE=1` before launch to
-disable automatic restoration.
+Localization tables, drift corrections, and rendered maps are retained only for
+what is currently open, with one optional fast-restart snapshot described below.
+The app no longer creates automatic HDF5 session snapshots
+or restores an earlier correction when a CSV is opened. Old automatic snapshots
+in the PaintAnalysis `development-session-cache` directory are removed on startup.
+Save results explicitly with **Save Analysis…** (`.paintanalysis`), **Save Drift CSV…**,
+or an ROI CSV export before closing or replacing the session. Saved analysis files,
+CSV exports, and tile recovery checkpoints are not disposable caches.
+
+### Optional fast restart
+
+In Classification, **Fast restart — current analysis only** provides:
+
+- **Cache now** prepares one snapshot of the currently loaded analysis and
+  enables **Cache current analysis on close** so later changes are captured
+  before a normal exit.
+- **Cache current analysis on close** prepares or refreshes that snapshot before
+  closing. It replaces the usual save prompt while enabled. If caching fails,
+  the app stays open and the previous snapshot remains intact. Uncheck it to
+  return to the normal Save Analysis prompt.
+- **Reopen cached** restores that snapshot after launching the app. It restores
+  the loaded localization tables, drift, classifications, alignment results,
+  built overlays, manifest, plot selection and display settings. A partially
+  loaded analysis remains partial; unvisited tiles are not added.
+- **Clear restart cache** removes the snapshot and turns off caching on close,
+  while leaving the open analysis and user-saved files intact. If the open
+  analysis is still using its mapped storage, that space is released when the
+  analysis closes or is replaced.
+
+Only one snapshot is retained. Loading another source or analysis clears the
+previous restart snapshot; creating a new snapshot replaces it atomically.
+Use **Save Analysis…** for results you want to keep after switching analyses.
+The cache is stored in the app state directory's `fast-restart/current.paintanalysis`
+(normally `~/Library/Application Support/PaintAnalysis/fast-restart` on macOS),
+and the controls show its size and last update time. It is uncompressed and can
+be larger than a saved analysis archive. Caching preserves at least 16 GiB of
+free space and needs room for the replacement before releasing the old snapshot.
+Interrupted temporary writes are cleaned up on startup or the next cache operation.
+
+Reopening maps the prepared arrays directly from this file, without extracting
+arrays again, rereading tiles, or repeating their aggregation. It still restores
+metadata and redraws the selected plot; data pages are read as needed. Edits to
+mapped data stay in the running session until the cache is refreshed. This is
+an explicit opt-in restart aid, not a history of previous sessions or an
+automatic crash recovery save. The first launch of the updated app still needs
+the ordinary analysis load before you can prepare its first restart cache.
 
 ## Save and reopen Origami analysis
 
@@ -224,15 +306,46 @@ Saving/loading runs in the background with a progress dialog. Loading shows a
 percentage based on archive data read and records restored, including recovery
 snapshots opened through **Resume Tiled Analysis…**. Large full-image
 archives can take time and disk space because they include the source data.
-The GUI extracts large arrays in bounded chunks to `.analysis-cache` beside the
-archive and opens them as read-only memory maps. Source-table columns reuse that
-storage rather than copying the full table into RAM. Keep this cache while the
-analysis is open; it may be deleted after closing the app and will be rebuilt
-on the next load. Loading from an external drive keeps this cache on that drive.
+The GUI extracts large arrays sequentially in bounded chunks to a shared file
+and opens them through one read-only memory map. Working storage normally lives
+in `.analysis-cache` beside the archive. On macOS, snapshots on another drive use
+`~/Library/Caches/PaintAnalysis/open-analyses` when the full extraction fits while
+leaving at least 16 GiB free. There is no separate 8 GiB snapshot cutoff; larger
+snapshots can use the SSD when space permits. Otherwise they use the archive
+drive. When reading and writing different drives, large-array decompression is
+pipelined with output writes using bounded buffers. All-zero output blocks use
+sparse storage, and array headers are parsed during extraction instead of
+reread afterward. ZIP CRC validation remains enabled.
+Tile archives up to 64 MiB are read into a bounded buffer to avoid repeated
+disk seeks. Combining tiles packs distinct row histories into shared files,
+avoiding hundreds of separate memory-map opens on external drives. Source-table columns reuse that
+storage rather than copying the full table into RAM. Each open analysis owns
+its temporary arrays: files are removed automatically when their last live view
+is released, including on session replacement or app exit. Reopening rebuilds
+them; these files do not retain previous analysis sessions.
 Metadata and subsequent analysis operations still need RAM.
+Projected tile loads reuse scalar sequences already checked while locating
+array references, avoiding a second Python pass over large probability vectors.
+Periodic cleanup during saved-tile previews collects recent objects rather than
+rescanning the accumulated results every ten tiles; automatic full collection
+remains enabled. Partial source tables reuse buffered column writers. Source
+tables and XY output use temporary SSD storage when their size and the free-space
+reserve permit, and XY conversion reuses a bounded numeric buffer.
+Folder loading defers the initial snapshot plot until the requested tiles have
+loaded. Source previews count into one histogram and reuse the current preview
+in memory when switching views; no preview is saved as a historical cache.
+Saved diagnostic results are rebound without rebuilding the candidate audit
+until a view needs it. New saves also retain identical NumPy storage views once,
+including shared DataFrame columns, so later loads avoid duplicate array data.
+Diagnostics record array-preparation and record-decoding durations separately.
+The load dialog reports progress for the current stage: metadata bytes read,
+array headers opened (or array bytes extracted), and result records restored.
+Each stage has its own percentage; this is not an estimate of elapsed time.
+Metadata parsing, preparation, cleanup, and validation show a busy indicator
+with the stage name because those operations have no reliable completion count.
 Saves replace the destination only after writing successfully. Files use a
 versioned ZIP archive of JSON and NumPy arrays, without executable pickle data.
-This is separate from the automatic drift-correction cache described above.
+These temporary working files do not replace an explicit saved analysis.
 
 ### Recover an interrupted tiled analysis
 
@@ -247,6 +360,34 @@ tile indices. It then saves each completed nonempty tile to its own file using
 an atomic replacement. If the app crashes, completed tile files remain usable;
 the tile that was still processing may need to run again. Empty tiles are skipped
 quickly from the saved source data.
+
+When **Analyze Whole Image as Tiles** finishes successfully, the app automatically
+saves `completed.paintanalysis` in that same recovery folder. A resumed full-image
+run does this when it finishes too, including queued images. This is a permanent,
+self-contained saved analysis containing the source data, drift correction,
+templates, image manifest, and final combined results. It uses an uncompressed,
+directly mapped layout: opening it skips array extraction and tile aggregation.
+Use **Load Analysis… → completed.paintanalysis** for normal viewing; keep
+`run.paintanalysis` and the tile files for recovery or resuming computation.
+Multi-template completed files initially show type counts for a quick first view.
+
+Final saves keep per-candidate scores, probabilities, digital-group measurements,
+and ON/OFF flags in disk-backed numeric arrays. Assembly bookkeeping is released
+before saving, and JSON metadata is written in chunks to avoid whole-document
+string and byte copies. Existing tile checkpoints receive the same numeric
+packing when resumed; their saved files are not changed. After an interrupted
+final save, restart the app and choose **Resume Tiled Analysis…** with the same
+recovery folder to reuse completed tiles and retry the final save.
+
+The automatic file is larger than a compressed manual save. Saving runs in the
+background with a written-size status and preserves 16 GiB of free space on its
+destination drive. The file is replaced atomically only after the new save
+succeeds. If saving fails, the results remain available in the app, a warning is
+shown, and tile checkpoints and any previous completed save remain intact.
+Interrupted temporary files are cleaned on the next automatic save. Pausing,
+viewing completed tiles, or analyzing only a subset does not create or overwrite
+this completed file. It is separate from the optional single-session restart
+cache and is not removed when another image is opened.
 
 After restarting, click **Resume Tiled Analysis…** in the Classification tab and
 select that `paint-tiles-…` folder. The app restores the saved dataset and settings,
@@ -270,14 +411,61 @@ when saving/reloading the partial analysis. Checkpoint files remain unchanged.
 Use **Resume Tiled Analysis…** with the original recovery folder when ready to
 continue; the initial saved settings are restored and missing tiles are processed.
 
-Tiled analysis now combines results sequentially on disk, including new runs,
-resumed runs, and completed-tile previews. Each tile is read or analyzed, appended
-to `.combined-cache/combined-*` inside the recovery folder, then released before
-the next tile. Combined numeric arrays (including regions, alignment images,
+New and resumed tiled analyses combine results incrementally on disk. Each tile is read or analyzed, appended
+to `.combined-cache/active-*` inside the recovery folder, then its decoded payload
+is released. Combined numeric arrays (including regions, alignment images,
 site evidence, and source coordinates) are opened as memory-mapped arrays for
 viewing. Completed-tile previews open with the type-count plot.
 Shared alignment arrays are written once per tile and referenced by all barcode
-templates that use them. Tile appends use one buffered array stream instead of
+templates that use them. When reopening saved tiles, the aggregate loads static
+template images/settings once, then skips those repeated arrays in later tiles.
+Per-particle data, geometry validation, and the first available alignment
+reference are preserved. Individual tile archives remain complete and unchanged.
+Existing tiles' numeric classification lists are converted directly to arrays
+during loading, avoiding a separate rebuild of millions of scalar tuples before
+combining. Their allocation is included in the parallel reader's memory budget.
+Combining also reuses already converted shared matrices and scans scalar metadata
+without a Python callback for every value. Newly written tile checkpoints store
+these values as ordinary numeric arrays and save identical arrays only once per
+tile. ON/OFF flags retain boolean storage and other numeric values retain float64
+precision. They remain readable by the existing
+archive format. Existing checkpoint files are not rewritten; the smaller format
+benefits newly analyzed tiles.
+**Parallel saved tile loading**, below the Classification analysis-file controls,
+is enabled by default. When opening completed tiles or an analysis folder, one
+initial tile establishes shared settings, then two independent workers read,
+decode, deduplicate, and prepare tile arrays in their own temporary files. A
+worker takes another tile when it finishes, without waiting for an earlier tile
+to finish. Only metadata and small summaries return to the main process; large
+arrays stay in the worker files. Ordered bookkeeping preserves candidate order,
+counts, template geometry, and the first available alignment reference. The
+final merge copies independent file ranges concurrently into disjoint output
+positions, then opens shared read-only arrays for display. Temporary files are
+owned by the current open result and disappear after its last mapped view closes.
+On macOS, worker files use the internal SSD when an 8 GiB working budget fits
+while leaving 16 GiB free. Each of the two worker files is capped at 4 GiB; when
+one reaches its cap, that lane continues in the checkpoint folder. An incomplete
+append at the cap is rolled back before retrying the same decoded tile externally.
+This keeps simultaneous checkpoint reads from competing with temporary writes
+on the external drive without accumulating persistent session caches.
+
+At most two preparation jobs run at once, with metadata for at most eight tiles
+ahead of the ordered bookkeeping. Progress reports completed preparations, which
+can finish out of order. Very large merge plans merge row histories in source
+file order with a bounded heap, keeping one pending range per history.
+Missing/corrupt tiles, requested window limits, and worker failures retain the
+same recovery behavior; original checkpoints are never rewritten. Resuming an
+unfinished analysis uses parallel reading followed by incremental combining as
+newly analyzed tiles are checkpointed. Turn the option off to use one compressed
+read ahead and incremental combining; performance depends on the drive and tile
+contents. Each worker uses a frozen snapshot of template settings for its job.
+Parallel jobs are limited to 64 MiB compressed, 32 MiB of JSON, and 64 MiB of
+needed expanded arrays per tile. Larger tiles fall back to the existing
+single-tile reader. Pending data and workers are released before final array
+assembly, including after a pause or window limit, and on errors. No extra
+persistent cache is created. Interactive Python hosts that cannot spawn workers
+use two threads; a failed process pool falls back to the single-tile reader.
+Tile appends use one buffered array stream instead of
 opening thousands of per-template files. At the end, each distinct combined row
 array is materialized once and shared through read-only memory maps. Templates
 that diverge on later tiles retain their own correct row histories. This reduces
@@ -305,19 +493,42 @@ at most about 32 MiB across tiles. This avoids scattered writes through a large
 memory map on external drives. Coordinates are converted to nanometers only for the
 current tile; indexing no longer sorts or retains full-image coordinate arrays
 in RAM. Tile boundaries and localization order within each tile are unchanged.
+When every lattice tile has been loaded successfully, the completed preview
+reuses the full source table and skips source-row indexing entirely. Missing,
+corrupt, or deliberately omitted tiles still require an index for the loaded
+windows. On macOS, temporary index buckets use SSD scratch when the estimated
+size fits the same 8 GiB cap and 16 GiB free-space reserve as snapshot loading;
+otherwise they stay on the checkpoint drive. Buckets are removed immediately
+after building the index, including on errors. The final read-only index stays
+with the current aggregate. Progress is reported only when its percentage changes.
 Finalization reports separate progress for opening templates, preparing source
-columns, and writing XY coordinates. Within the first template, large shared-array
-copies report the field name and copied MiB before and between bounded 4 MiB
-writes; the overall percentage can remain near 81% while this work completes. Selected source rows are gathered in chunks
+columns, and writing XY coordinates. The 81–85% interval advances by combined
+array bytes copied, including large histories shared by every template. Copies
+use at most 4 MiB at a time, with no multi-megabyte read-ahead for tiny arrays.
+Byte progress continues updating even within the same integer percentage.
+When guarded SSD storage is available, the loader
+reads the original array store in disk order and writes the planned row layout
+to a shared SSD file, reading shared chunks once even when histories diverge.
+Those read-only arrays remain only while the current result uses them. The same
+8 GiB cap and 16 GiB free-space reserve apply; otherwise output stays beside the
+checkpoints. Large plans retain source-order reads using a heap bounded by the
+number of histories rather than the number of tile chunks. Routine
+template-opening diagnostics are emitted at major
+stages and at most every quarter-second between them, rather than for every
+small field. A synthetic 384 MiB packing test on the Toshiba drive fell from
+20.7 seconds to 1.6 seconds with identical output; full-run timings depend on
+data and available storage. Selected source rows are gathered in chunks
 of at most 100,000 rows per column; numeric columns stay memory-mapped rather
 than allocating a full table copy. Text and extension-type columns still use RAM.
 
 The combined cache requires additional space on the checkpoint drive. It is
 disposable, not a replacement for the atomic tile archives: an interrupted merge
 can be rebuilt from those archives without repeating completed analysis. Each
-merge uses a new cache directory so existing views keep valid data. You may
-remove `.combined-cache` (and older `.preview-cache` folders) while the app is
-closed; the next merge rebuilds it. Source tables, metadata, and
+merge uses a new temporary directory so existing views keep valid data. Its
+files are removed when the last view is released. Scratch from a crashed process
+is cleaned when that cache location is opened again. Older `.combined-cache`
+and `.preview-cache` folders can be removed while the app is closed; saved tile
+archives remain sufficient to rebuild the results. Source tables, metadata, and
 some alignment/plot calculations still use RAM, so this is not a fully bounded
 memory pipeline.
 
@@ -359,7 +570,7 @@ ROI tile dimensions for every image.
 For each image, the queue reads the original localizations, applies that image's
 drift file, rebuilds linked events if the validated source uses linking, and runs
 tiled classification. Drift files must cover the acquisition's frame range.
-Previously corrected development caches and another image's detections are not
+Another image's corrected data and detections are not
 used. Image pairs run sequentially; completed images' arrays are released before
 the next image is prepared.
 
@@ -456,13 +667,17 @@ directions in the summed Fourier spectrum and removes narrow notches at the fund
 frequency and its harmonics before RCC. The default is 700 nm. Filtering affects only the
 temporary correlation images, not the localization coordinates. Set the pitch to `0` to use
 unfiltered Picasso RCC. AIM also uses `AIM intersect (nm)` and `AIM ROI (nm)`.
+RCC lattice suppression accumulates Fourier power one segment at a time, then
+filters each segment in place using the shared notch mask. Its FFT workspace
+scales with one image rather than the full time stack, and progress reports both
+passes. The rendered segment stack still needs to fit in memory.
 For large localization files, AIM evaluates trial shifts sequentially to bound
 memory use, using the same Picasso intersection counts and search settings.
 No localizations are sampled or discarded. This can take longer than parallel
 execution. Drift estimation carries only coordinate/precision columns; the
-returned table retains all original acquisition columns. Session caches are
-written in approximately 16 MiB batches instead of duplicating the entire table.
-The raw and corrected datasets still need to fit in memory.
+returned table retains all original acquisition columns. The raw and corrected
+datasets stay in memory for the current session; no automatic disk snapshots are
+written. Both datasets still need to fit in memory.
 
 Drift correction and rendering are separate actions. With dynamic zoom rendering
 disabled, changing `Render pixel`, `Render blur`, or `Min blur` and pressing
@@ -597,9 +812,19 @@ individual site detection, final acceptance filters, and QC/display controls
 that do not filter candidates. Overlay-stage G5M, rendering, and gallery
 controls remain in their own section. The
 app-wide rendering sidebar is hidden while this tab is open. `Plot Only` hides
-the Origami workflow sidebar, `Full Screen` hides all surrounding application
-controls until Escape is pressed, and `Pop Out` opens a resizable snapshot with
-its own navigation toolbar. Hover compact controls for setting help, or use each
+the Origami workflow sidebar, `Full Screen` hides surrounding application
+controls while keeping the view selectors, QC/display settings (including
+digital-group ON/OFF), page controls, and plot toolbar visible. `Exit Full Screen`
+or Escape restores the normal layout. `Open Plot Tab` opens a snapshot in a new
+tab with its own navigation toolbar. Reconstruction, design inspections, density
+RMSE rankings, drift plots, the image queue, subplot settings, and interactive
+controls open as tabs in the main notebook. Simple notifications, warnings,
+and confirmation questions (including save prompts) use native popups. **All tabs** lets you switch views when
+the tab strip fills up. Use **Close tab** to dismiss a view; closing Reconstruction
+also closes its dependent inspection/ranking tabs. Multiple inspected sections
+can remain open for comparison. Save/load tabs retain their close protection
+until the operation finishes. File pickers continue to use the system dialog.
+Hover compact controls for setting help, or use each
 stage's reset button to restore its defaults. CSV and paged-gallery PDF exports
 are available at the bottom of the Overlay stage after an overlay is built.
 
@@ -966,6 +1191,65 @@ the overview and can be toggled without rerunning identification.
    overlay/statistics choices only redraws cached results; it does not rerun
    identification, image alignment, G5M, or alignment.
 
+To compare an averaged origami against its programmed design, use **Load Image
+Manifest…** beside the Classification tab's Save/Load Analysis controls, then
+choose **Aligned density**. The measured density appears on the left and the
+simulated aligned density on the right, with linked coordinates and zoom. The
+simulation sums unit-integral Gaussian spots using the same kernel as the
+picklist generator's RGB Image preview. Canvas signal is weighted by programmed
+replacement fraction; barcode and permanent fiducial sites contribute their
+ON/OFF states. Both panels use the same pixel grid and colormap. The simulated
+colorbar reports relative signal per nm²; the measured colorbar retains mean
+localization counts per bin, with separate intensity scales for shape comparison.
+**Simulated FWHM (nm)** uses `manifest` by default: the manifest's Gaussian width,
+or 7.5 nm when absent. Enter a positive width and press Enter to redraw only the
+comparison; this display setting is included in saved analyses. Gaussian tails
+are cropped at the viewport, without wrapping or edge renormalization. This is
+the ideal spot model, without added photon noise or residual rigid-alignment
+errors. It follows the saved template's mirrors,
+calibrated spacing and central gap, and applies 0°/180° averaging when the measured
+overlay does. A mismatched or missing barcode design is identified explicitly.
+**All templates** displays six comparison pairs per page, using the existing
+page arrows and Go control. **Clear manifest** returns to density-only plots.
+The manifest is embedded in **Save Analysis…**, restored on reopen, and reused
+when opening Reconstruction, including reconstruction-only analysis loading.
+Picklist CSVs and the original image file are not required for these comparisons.
+
+Use **Barcode order** in the Classification display controls to choose
+**ON-bit distance (closest first)** or **ON-bit count, then distance**. These sort
+the type-count chart, Classification selector, and all-template aligned-density
+gallery. Distance is the mean pairwise separation in nm between the physical
+centers of ON logical bits (each bit counts once); canvas sites and permanent
+fiducials are excluded. The count-first option compares compactness within each
+ON-bit count. Labels show the count and spacing. Patterns with fewer than two ON
+bits show `spacing N/A` and follow measurable patterns in closest-first order;
+missing geometry follows those, with Unclassified last. Geometry comes from the
+saved template, or from the loaded image manifest when template metadata is
+absent. This changes only display order, and is retained in saved analyses.
+**Manual / export order** restores the existing order; **Type-count x-axis
+order…** lets you rearrange it manually.
+
+Use **Classification sort** below the View and Classification selectors to order
+the template dropdown and **Origami type counts** histogram by **Design**, **Code**, **Accepted**, **Color**, **X shift**,
+**Y shift**, or **Digital pixels ON**. Check **Descending** to reverse the order; Accepted defaults to
+highest first. Color and shifts use current reconstruction mappings, saved
+mappings, or the loaded image manifest. Missing values stay last, **All templates**
+stays first, and **Unclassified** stays last. Sorting preserves the selected
+template and its data. Changing the field or direction redraws the histogram
+and returns it to the first page. Choose **Barcode order** to follow the shared barcode
+display order described above. The sort choice and direction are saved with the analysis.
+**Digital pixels ON** counts ON logical barcode pixels, excluding permanent
+fiducials, and is also available in Reconstruction's **Sort by** menu. It defaults
+to fewest first; **Descending** puts the most ON pixels first. Unknown counts stay last.
+
+For an overview of all barcode counts, enable **All types on one page** in the
+Classification display controls while viewing **Origami type counts**. Every
+type and Unclassified appears together, following the selected barcode order.
+Large sets use spaced labels; zoom in with the plot toolbar to reveal individual
+labels and counts. Point at a bar to read its full name, count, and probability
+sum in the toolbar. Disable the option to return to paged counts. The choice is
+included in saved analyses.
+
 For large populations, the individual and site-assignment galleries render only
 the current page (64 origamis by default) instead of allocating one enormous
 mosaic. Page sizes of 25, 64, 100, and 256 are available. Galleries can be
@@ -1129,6 +1413,217 @@ Steps 3 and 4. The loaded Step 3 schema supplies the factors for classification
 regardless of factors embedded in older classification templates. Inspection
 statistics show adjusted support and the factor when it differs from 1; saved
 group support and downstream QC use this same adjusted scale.
+
+### Combine completed analyses for reconstruction
+
+In Reconstruction, use **Add completed analyses…** under **Completed analyses
+for one reconstruction** to select multiple `.paintanalysis` files. Each file
+has its own **Use ON threshold** field: enter a positive number (fractions are
+supported), or `saved` to keep that file's saved assignments. The table shows
+the originally saved thresholds and accepted counts. Click **Apply file
+thresholds**, review the shared color/code/placement mappings, then **Build
+composite**. Remove a source and apply again to exclude it. **Use current
+Classification** returns to the analysis loaded in Classification.
+
+Files must have compatible definitions for templates with the same name.
+The first file supplies the initial reconstruction settings and mappings;
+review these if the files were saved with different mappings. Accepted origami
+are pooled by template. Per-origami averaging and pooled fiducial normalization
+use the combined population; bootstrap N draws N origami per template from that
+population, not N from each file. Acquisition coordinates remain isolated, so
+overlapping microscope coordinates in separate files do not mix their signal.
+Threshold changes reuse the prepared coordinates and saved digital measurements
+without repeating alignment. The original files and Classification are unchanged.
+
+Reconstruction sessions and export reports retain the source paths and applied
+thresholds. A saved `.paintrecon` can rebuild the pooled image without opening
+the original files, but changing file thresholds requires the original
+`.paintanalysis` files because rejected candidates are not in the compact
+session. The global threshold and sweep controls are disabled for a file pool;
+use each file's threshold field or open an individual file for a sweep.
+
+### ON-threshold sweep with fixed alignment
+
+On loading a completed analysis, Classification restores the ON threshold from
+the saved classification result parameters when all templates share one value.
+These parameters take precedence over stale saved controls. Loading preserves
+the saved assignments; changing the entry only reclassifies after **Apply ON
+threshold** is clicked.
+
+For one threshold without a sweep, enter a positive value (including fractions)
+in **ON threshold**, beside **ON threshold sweep…** in the reconstruction tab,
+and click **Apply threshold** or press Enter. The field initially shows the
+loaded threshold (`mixed` if templates differ). Accepted counts update using
+saved measurements; click **Build composite** to render the new assignments.
+With the full analysis loaded, Classification is updated too. Standalone inputs
+are updated locally; when measurements are missing, the app reads all candidate
+measurements from the original `.paintanalysis` file. A compact `.paintrecon`
+alone cannot recover candidates excluded at its original threshold.
+
+After selecting a threshold, click **Apply threshold to Classification** in the
+sweep tab. This replaces all candidate barcode assignments with that sweep row,
+including previously unclassified candidates, while keeping alignment, measured
+group counts, QC gates, duplicate exclusions, and tile-halo exclusions fixed.
+The app switches to Classification; its template selector, type counts, digital
+calls, audits, galleries, and lazily rebuilt aligned-density plots use the new
+threshold. Fractional thresholds are preserved. If the sweep was opened through
+a lightweight reconstruction load, the full completed analysis is loaded first
+to provide the saved crops needed by these views. **Save Analysis** preserves the
+updated classification; applying does not overwrite the original saved file.
+
+Click **Sweep ON threshold…** below the Step 3 controls, or **ON threshold
+sweep…** in Reconstruction. To reanalyze older data, use **Open completed
+analysis…** in the sweep tab and select the saved **.paintanalysis** file. This
+loads its saved candidate measurements and reconstruction coordinates without
+rerunning detection or alignment. **Reconstruction settings / manifest…** opens
+the reconstruction tab to load the corresponding image manifest and review
+normalization, geometry, and mappings. You can also use results from the current
+analysis after Steps 3–4. Enter a positive threshold range and **Step** (default **1**),
+then click **Run sweep**. For example, **5 through 30**, **Step 3** evaluates
+**5, 8, 11, 14, 17, 20, 23, 26, 29**. The upper limit is included only when reached
+by the step. Fractional starts, ends, and steps are supported: **5 through 6**,
+**Step 0.5** evaluates **5, 5.5, 6**. Decimal stepping avoids accumulated
+floating-point endpoint drift. Images, codes, filenames, CSV/JSON exports, and RMSE rankings
+use these selected thresholds. This produces one observed
+code and assignment outcome per origami per threshold, including candidates
+that were previously unclassified. The original analysis remains unchanged.
+The sweep tab displays the **Original saved ON threshold** from the loaded
+classification parameters, independently of the sweep range or selected result.
+If templates used different thresholds, these are listed; missing saved values
+are marked unavailable. Exports record the original threshold for each template
+in `sweep.json`.
+
+The sweep reads the saved brightness-adjusted localization support per group
+position; it does not detect or align localizations again. Older files without
+saved group counts can recover them once from saved aligned crops when their
+group schema, site radius, and acceptance information are available. It recomputes
+ON probabilities at every threshold, retains the saved prominence threshold,
+and applies the same exact digital-code lookup. Unknown and ambiguous patterns
+remain unclassified. Alignment, QC, existing duplicate exclusions, and tile-halo
+exclusions are held fixed. Thus this is a decoding sensitivity experiment,
+not a full rerun of Step 2 with its shared localization-support setting changed.
+A threshold-dependent assignment is not a ground-truth barcode identification.
+
+- **View threshold** updates the type-count histogram and any built image.
+  The **Design counts** row provides **Previous**, **Next**, a page number,
+  and **All types on one page**, enabled by default. It reports the visible design range and total.
+  Uncheck it to browse pages of 12 designs. All-types mode includes every design, including zero counts,
+  in both the histogram and heatmap. Dense views show fewer axis labels;
+  hover over a histogram bar to read its design name and count in the plot toolbar.
+  The vertical count scale stays fixed across thresholds for each page.
+  **Sort designs by** offers Design, Code, Accepted, Digital pixels ON, Color,
+  X shift, and Y shift, with a **Descending** toggle and **Original order** reset.
+  Accepted sorts by counts at the selected ON threshold. Both the histogram and
+  heatmap follow the same order before pagination; sorting does not change
+  assignments, reconstructed images, or exported data. Missing metadata sorts last.
+- **Counts across thresholds** shows a type-count heatmap and curves for assigned,
+  unknown-code, ambiguous-code, and QC-rejected populations.
+- **Origami codes** shows a selected candidate's code and outcome at every
+  threshold; the bit order is displayed explicitly.
+- **All threshold images** shows a scrollable contact sheet with the simulated
+  reference and every threshold in numerical order. Built images show their
+  RGB NRMSE; unbuilt thresholds are labeled. Green marks the lowest scored
+  error, and blue marks the selected threshold. Choose the number of columns
+  or leave it automatic; click a thumbnail to open that threshold's detailed
+  comparison. Only visible thumbnail rows are loaded, keeping gallery memory
+  bounded. The gallery uses the same display white point as the detailed views.
+- **Measured display white point** defaults to log tail **2** (99th percentile).
+  Enter 3 for 99.9%, 7 for 99.99999%, or `max` for the measured maximum.
+  Each measured image uses its own percentile of the maximum RGB channel per
+  pixel, including black pixels. The simulation comparison uses the selected
+  measured image's point after total-RGB normalization. Lower values brighten.
+  Pixels
+  above that intensity are capped using one factor for all three channels, so
+  RGB ratios are preserved apart from 8-bit rounding. Views report the fraction
+  capped. **Apply display** updates all views immediately without rebuilding or
+  changing raw signal, assignments, RMSE, or threshold ranking. Uncheck it for
+  independent per-image maximum scaling; this is also the labeled fallback when
+  the requested percentile lies in the black background. Exported previews reflect the selected display
+  scale and record its settings; normalized float32 display densities are saved
+  separately. The normal reconstruction tab has the same control below the
+  orientation controls, with display settings recorded in the export report.
+- **Reconstruction normalization for this sweep** provides mutually exclusive
+  **Summed signal**, **Average signal per origami within each species**, and
+  **Fiducial brightness** choices, plus bootstrap draws/seed, fiducial radius,
+  and overlap normalization. Initial values come from the reconstruction tab
+  (or the completed analysis opened here). Changes remain local to the sweep.
+  **Copy from reconstruction** copies the current reconstruction preferences;
+  **Apply normalization** rebuilds previously built images and their RGB NRMSE
+  scores. Barcode decoding and counts do not need to be rerun.
+- **Build selected image** and **Build all images** reconstruct Localization
+  overlays using the reconstruction editor's mapping and geometry, and the
+  sweep's own normalization and bootstrap controls. These settings are captured
+  for each image batch.
+  Changing the reconstruction mappings/settings or manifest invalidates the old
+  images and scores on the next build. **Go to lowest NRMSE** detects such edits,
+  rebuilds the previously built thresholds with the updated reference, then
+  selects the lowest current score. Re-decoding the threshold range is not needed
+  for reconstruction mapping changes. The source
+  coordinates are screened and indexed once for the union of all sweep
+  candidates. Fiducial reference ownership is reevaluated for each assignment.
+  Fixed image-region and fiducial neighborhoods are also reused within the
+  sweep, with a 128 MiB cache budget (including estimated entry overhead).
+  When full, additional measurements are computed normally. Assignment-dependent
+  overlap rejection, bootstrap weights, and normalization are always recomputed.
+  The first image still reads/prepares the source and creates the simulated
+  reference; keep the same sweep tab open to reuse this setup for later images.
+  Closing the tab releases the measurement cache.
+  Images are cached on disk, not retained as full density arrays in memory.
+  Each threshold uses its own overall brightness scale shared across RGB.
+  Progress above the plots shows thresholds processed, images ready/unavailable,
+  the current ON threshold, elapsed time, and the current reconstruction or RMSE
+  stage. The bar counts processed thresholds, not estimated time; the first
+  image also prepares the shared source index and simulated reference. Cached
+  images are reused, and cancellation retains completed images.
+- **Full-image RGB RMSE** compares each measured reconstruction with a fixed
+  simulation of the entire manifest. It displays measured/simulated images,
+  an error map, and **RGB NRMSE versus ON threshold**. Click a point on the curve
+  or use **Go to lowest NRMSE** to inspect the best of the scored thresholds.
+  Explicit reconstruction barcode assignments select the simulated design even
+  when a template's original name or bits refer to a different design. Physical
+  alignment mirrors are restored before section placement, as in measured
+  reconstruction. Histogram sorting changes neither image nor score.
+  Set **Simulated FWHM (nm)** to a positive width and click **Apply FWHM** (or
+  press Enter) to update simulations and RMSE for all previously built thresholds.
+  **Use manifest** restores the manifest/default width. The field remains editable
+  after builds; it is disabled only while an operation is running. Changing only
+  this width reuses the source index and localization neighborhood cache, so the
+  acquisition does not need to be read again. Unbuilt thresholds use the new
+  width when built. Measured density is unaffected by the simulation width.
+  Missing designs stay in the reference, including designs outside the measured
+  canvas; they are never removed from the score as acceptance changes. The
+  simulation assumes one ideal origami per design and uses programmed site
+  fractions, section placement/orientation, smoothing, brightness multipliers,
+  and (if enabled) simulated fiducial normalization. Synthetic section fills
+  must be disabled for scoring measured signal.
+- **Simulated FWHM (nm)** accepts a positive width or `manifest`. The width is
+  fixed at the first image build; run a new sweep to change it. Scores use the
+  numerical densities before RGB preview scaling or 8-bit quantization. Each
+  full RGB image is normalized by its total signal across all pixels and all
+  three colors. NRMSE is 100 × RMS(normalized measured − normalized simulated)
+  / RMS(normalized simulated). This removes overall brightness but preserves
+  color balance. The per-pixel error map uses the same denominator; its RMS is
+  the overall NRMSE. Error maps share one scale across built thresholds. This
+  is a linear signal comparison, not a perceptual color-distance metric.
+- **Export sweep…** writes every candidate's code, assignment, and rejection
+  reason, type counts, range/bit-order metadata, and all built PNG/NumPy images
+  with reconstruction settings into a new export folder. **full_image_rmse.csv**
+  includes RMSE/NRMSE, accepted counts, signal shares, and unavailable-score
+  reasons. The simulated reference and error maps are exported too; settings
+  retain the manifest, simulation width, and normalization definition. Cancelling an export
+  leaves an explicit incomplete marker. Tab closure releases temporary images;
+  export first to retain them.
+
+When a completed **.paintanalysis** is opened through Reconstruction, the sweep
+selectively loads all candidate poses and digital measurements, including
+rejected candidates. It reads localization crops only if needed to recover
+missing group counts; detection images are not loaded. Files missing both group
+measurements and aligned crops, or the original acceptance information, cannot
+support a faithful sweep and report what is missing.
+A compact **.paintrecon** file alone does not contain the full rejected population;
+open the completed analysis to sweep it. Classification result arrays are bounded
+at 256 MiB; very large ranges request a smaller range. Cancellation and progress
+updates are available during computation and image building.
 
 ### Exact digital-pixel classification
 
@@ -1332,6 +1827,169 @@ classification steps first; tiled classification results are also supported.
    **X shift (nm)** and **Y shift (nm)**. A separate settings file is optional.
    The template identifies the code; the editable code field can record its
    binary value or your own label. Duplicate nonempty codes are rejected.
+   Use **Sort by → Design / Code / Accepted / Digital pixels ON / Color / X shift / Y shift** above
+   the mapping table and **Descending** to reverse the order. Accepted defaults
+   to highest first. Colors sort alphabetically; shifts sort numerically.
+   Digital pixels ON counts ON logical barcode pixels, excluding permanent fiducials.
+   Sorting preserves mapping edits and the current reconstruction.
+
+   To reconstruct a bootstrap draw, enable **Bootstrap (sample with replacement)**
+   next to **Average signal per origami within each species**, enter **Draws per template (N)** and a
+   **Random seed**, then click **Build composite**. For N=250, a template with
+   124 accepted origami and one with 34 each contribute 250 draws with replacement
+   from their own accepted population. N can also be smaller than the real count.
+   Templates with no accepted origami remain missing. When per-species averaging
+   is enabled, each sampled template is divided by N; otherwise its sampled
+   contributions are summed. **New draw + build** advances the seed and rebuilds.
+   The same seed, candidate IDs, and template name reproduce the same draws,
+   including after table sorting or reopening a saved reconstruction session.
+
+   Sampling applies to localization overlays, binary occupancy, and Compare Both;
+   both methods use the same draw in Compare Both. Whole origami are sampled after
+   acceptance and physical overlap exclusion. Repeats use multiplicity weights,
+   without copying localization arrays or mistaking repeated draws for overlapping
+   physical origami. Settings and exports record N, seed, real accepted counts,
+   unique sampled counts, original candidate IDs, and draw multiplicities.
+   Binary occupancy retains the original per-origami matrices and exports their
+   multiplicities; its ON/valid counts use those multiplicities. A single bootstrap
+   draw does not provide a new independent-sample standard error, so that field is
+   unavailable for bootstrap occupancy results. Increasing N does not create new
+   experimental observations or correct missed/misclassified barcodes.
+
+   Click inspection uses the same bootstrap draw when individual aligned crops
+   are available. Compact sessions that retain only an averaged aligned preview
+   can still build bootstrap reconstructions from saved poses and image-region
+   coordinates, but cannot resample that average for full-template inspection;
+   open the full analysis for that view. The inspector's **Original-data RMSE…**
+   button continues to rank the original accepted populations.
+
+   **Normalization** allows exactly one choice: **Summed signal**, **Average signal
+   per origami within each species**, or **Fiducial brightness**. Bootstrap is a
+   separate sampling option and can be combined with any one choice. Older saved
+   settings with both normalization flags enabled reopen as **Fiducial brightness**,
+   matching their previous effective behavior. For fiducial normalization, the divisor
+   is the pooled localization count at permanent fiducials, divided by the number
+   of physical fiducial sites. Thus the reconstructed signal is
+   `sum(w_i * image_i) / (sum(w_i * sum_j fiducial_counts_ij) / K)`, where K is the
+   number of permanent sites and w_i is the bootstrap multiplicity (or 1).
+   This pools observations before division; it does not give an individual origami
+   with a dim fiducial an unusually large weight. Brightness multipliers still
+   apply after normalization.
+
+   Reference sites come only from the image manifest's **always_on_sites**.
+   **Fiducial radius (nm)** defaults to 3 nm. Localizations are assigned once to
+   the nearest physical grid site and must lie within that radius of a permanent
+   site. Barcode/image-site assignments and reference localizations shared by
+   accepted origami are excluded. “Brightness” here means integrated localization
+   count, not photon intensity; no background subtraction is performed. A zero
+   pooled reference or missing site definitions produces an explicit error.
+   The image-region inspector applies the measured references and the equivalent
+   apertures in the simulation. It reports mean fiducial counts per site/origami;
+   pattern NRMSE remains independent of overall gain, while RGB scores reflect
+   the fiducial-normalized channel balance.
+
+   Saving a reconstruction session with this option enabled stores the per-origami
+   fiducial counts, site positions, and radius. Reopening can normalize and generate
+   new bootstrap draws without rereading fiducial coordinates. Changing the saved
+   radius, or enabling this option in an older image-region-only session, requires
+   opening the original analysis in Reconstruction and saving a new session.
+   Export reports retain the reference counts and actual divisors. In **Compare
+   Both**, fiducial normalization applies to the localization overlay; binary
+   occupancy remains ON/valid. Select Localization Overlay or Compare Both to use
+   this option, rather than Binary Occupancy alone.
+
+   Click a reconstructed image to open **Contributing templates**. A cyan cross
+   marks the selected location. A new inspection tab shows all overlapping designs together.
+   Its title uses the section's saved X/Y placement offsets, so different click
+   positions within the same section have the same base title. Click coordinates
+   remain in the tab's details. Nearby smoothing contributors do not replace the
+   clicked section's identity; overlapping nominal sections list their offsets.
+   Each design has a column in its assigned RGB color, with measured aligned
+   density above and the manifest simulation below. The final column shows their
+   combined RGB overlays. The inspector supports RGB channels,
+   coverage, occupancy, and both image panels in Compare Both, including display
+   rotations and mirrors. Turn off toolbar Pan or Zoom before clicking.
+
+   All plots use the same physical coordinates; decoded section placements are
+   not applied to this full-template comparison. Each row uses one brightness
+   scale for the separate designs and combined overlay, preserving their relative
+   strengths and assigned brightness multipliers. Measured and simulated rows
+   use separate overall scales because their intensity units differ. Every plot
+   shows the saved image-extraction rectangle in cyan, and each design's title
+   includes its accepted count and image-region pattern NRMSE when available. Missing
+   data is labeled. A horizontal scrollbar keeps larger groups readable without
+   switching between individual and combined views.
+
+   A localization-count histogram below each simulated design shows the spread
+   across the individual origami contributing to its aligned density. **Histogram
+   counts** switches between **Full aligned template** (within the plotted density
+   bounds) and **Image region** (inside the cyan rectangle). Counts are raw events
+   before smoothing, intensity/fiducial normalization, or 180° symmetrization;
+   zero-localization observations are retained. The panels use common count bins
+   and axis scales, and report the number of observations, mean, and median. The
+   dashed line marks the mean. With bootstrap sampling, histogram heights count
+   draw multiplicities and labels distinguish draws from unique sampled origami.
+   Classification overlays use their actual contributing aligned point lists,
+   including any additional overlay filtering. Scroll down to see the histograms.
+
+   Histogram calculation reads individual saved aligned crops once and caches
+   only count vectors; changing histogram area or simulation FWHM does not scan
+   the source acquisition again. New reconstruction sessions retain these count
+   vectors alongside the averaged density preview. Older sessions containing only
+   an average cannot establish a distribution; open the full analysis, or resave
+   from individual aligned data, when counts are marked unavailable.
+
+   **Image-region RGB NRMSE** compares the combined linear RGB densities inside
+   the cyan rectangle. Each RGB image is normalized by its total signal across
+   all three channels together, preserving red:green:blue balance while removing
+   overall brightness. The score uses the same NRMSE formula as the per-design
+   comparison, averaged over spatial bins and all three channels. For example,
+   a green design with the correct pattern but half the expected relative signal
+   can have zero pattern error and nonzero RGB error. Both scores can exceed 100%.
+   The inspector also shows measured and simulated integrated **signal shares**
+   for R/G/B and their signed differences in percentage points. These describe
+   signal balance, not perceptual color distance. RGB scores describe the full
+   aligned image regions of the selected designs, not the clicked pixel or the
+   entire placed reconstruction. Missing contributors or incomplete region
+   coverage make the RGB score unavailable instead of silently scoring a partial
+   comparison. Overlay plot titles retain the score and shares when saved.
+
+   Adjust **Simulated FWHM (nm)** in the inspector and press Enter or **Apply**
+   to update every simulated design, the simulated RGB overlay, and the
+   image-region pattern/RGB NRMSE values and channel shares. Leaving the field
+   also applies a valid width.
+   **Use manifest** restores the saved Gaussian width (7.5 nm when absent).
+   Measured densities are reused, and **Density RMSE…** opens with the applied
+   width so the ranking matches the inspector's simulation.
+
+   Matches use placed section footprints and nearby overlap/smoothing support
+   (up to four sigma), not exact per-pixel intensity fractions. Synthetic fills
+   and missing occupancy observations are labeled separately. Measured plots use
+   cached classification overlays or accepted saved aligned crops without scanning
+   source coordinates. Newly saved reconstruction sessions retain compact density
+   previews when those crops are available. Older compact sessions that contain
+   only poses cannot show full measured aligned density; open the full analysis
+   for those plots. Simulated plots require a compatible image manifest.
+
+   **Density RMSE…** (available in Classification, Reconstruction, and the click
+   inspector) ranks all loaded designs by decreasing normalized RMSE. It defaults
+   to **Image region**, the area inside the extraction rectangle; **Full aligned
+   template** is optional. The simulation uses the measured density's exact bin
+   grid and saved 180° symmetrization, with the manifest FWHM or the specified
+   override. Both signals are normalized to unit integral within the scored area.
+   RMSE is `sqrt(mean((measured_normalized - simulated_normalized)^2))`;
+   NRMSE is `100 * RMSE / sqrt(mean(simulated_normalized^2))`. NRMSE measures
+   pattern mismatch independently of total signal and may exceed 100%. No
+   translations, rotations, background offsets, or widths are fitted.
+
+   Select a ranked design to compare its normalized measurement, simulation, and
+   signed residual with common axes. The table includes accepted-origami counts
+   because sampling noise also affects error. Missing densities, zero signal,
+   incompatible manifests, and rectangles outside the saved density bounds are
+   listed as unavailable rather than scored as zero. **Export CSV…** saves the
+   ranking, counts, score area, rectangle bounds, FWHM, bin sizes, symmetrization,
+   and normalization definition. Evaluation reads saved aligned data one design
+   at a time; it does not scan source localizations or retain all residual images.
 3. Alternatively, load the Picklist Generator's `image_manifest.json` using
    **Load image encoding settings…**. This contains the codebook and geometry.
    Select the matching binary code for each template to prefill its color and
@@ -1491,8 +2149,10 @@ RGB channel, XY placement, active image columns, and whole-image rotation.
 A plain Echo transfer CSV does not contain the RGB placement information.
 
 Original design names and exported `design_0001_code_048`-style template names
-are matched automatically. Unmatched templates (including manual controls) are
-excluded; renamed templates can be assigned a code from the imported codebook
+are matched automatically. Exported template names match by barcode code even
+when the design number or zero padding differs between batches. Unmatched
+templates (including manual controls) are excluded; renamed templates can be
+assigned a code from the imported codebook
 and explicitly included. Check **Preview image region**, then **Build composite**.
 The five-column active canvas is supported. **Save mappings** preserves the
 resolved mappings and geometry for later use.
@@ -1588,18 +2248,18 @@ them. Partial runs include completed-tile signal and show their saved-tile count
 missing tiles are not analyzed. Single-template detection-only checkpoints are
 not substitutes for barcode classifications.
 
-Required numeric arrays of at least 1 MB are cached beside the archive in
-`.analysis-cache`, using the same cache as the normal analysis loader. Smaller
+Required numeric arrays of at least 1 MB use temporary working files beside the
+archive in `.analysis-cache`, owned by the currently open reconstruction. Smaller
 arrays stay in memory: caching every tiny acceptance mask as a separate file can
 cost tens of seconds per tile on external drives. Tile archives up to 64 MB are
 read sequentially into a bounded buffer before selecting reconstruction inputs,
 avoiding hundreds of disk seeks; larger archives remain streamed from disk.
-Reopening also reuses derived XY coordinates for the same completed-tile
-selection. The first load still has to decompress required coordinates and read
+Derived XY coordinates live only while the reconstruction is open; reopening
+rebuilds them. Loading still has to decompress required coordinates and read
 the archive's metadata; it skips decoding unrelated array payloads. Progress
 separately identifies sequential tile reads, metadata decoding, accepted-pose
 extraction, and source-coordinate preparation, with long-operation activity
-updates. Existing caches need not be deleted after upgrading.
+updates. Working files are removed when their last live view is released.
 
 Older analyses did not save the RGB manifest or reconstruction mappings. For
 these, load **Load manifest** after import and define the image
@@ -1643,20 +2303,34 @@ open session requires a different filename. Saving is atomic and leaves an
 existing file intact if it fails. The embedded manifest means the original RGB
 batch folder is not needed to reopen the reconstruction.
 
+If an inspection reports that the image region exceeds the saved density bounds,
+use **Use manifest image region + rebuild** in the inspection tab, or **Use manifest
+image region** in the reconstruction geometry controls. This restores only the
+extraction rectangle; colors, placements, normalization, and display rotation stay
+as configured. The old inspection closes after the repair; click the rebuilt image
+to inspect the corrected section. Custom image regions are never silently clamped.
+Compact reconstruction sessions with a different fixed extraction region need to
+be recreated from the original analysis, because missing coordinates cannot be
+recovered from an averaged preview. **Diagnostic details** opens a scrollable tab
+with the requested and available bounds and all affected designs. Oversized regions
+are clipped for display without changing the requested scoring region.
+
 ### Responsive image-region preview
 
-**Preview image region** scans the source in 100,000-row chunks on a background
-worker instead of building a whole-acquisition spatial index on the UI thread.
-The status reports scanned rows and nearby localizations, with elapsed-time
-updates during longer operations. **Cancel preview** stops the scan between
+**Preview image region** uses saved template geometry without scanning the
+acquisition. It immediately shows the grid, exclusion markers, image extraction
+rectangle, and overlap for the selected accepted origami's template.
+
+When the analysis includes that origami's saved classification crop, the preview
+also shows up to 20,000 reproducibly sampled points from that crop. The label and
+count describe saved-crop points only; image signal outside the classification
+crop is read when building the reconstruction. Reconstruction-only inputs that
+contain poses but no crops show geometry only, as does a preview with no accepted
+origami. Composite reconstruction still uses all eligible source localizations.
+
+Crop preparation runs on a background worker. **Cancel preview** stops it between
 chunks; closing the window also requests cancellation. Changed inputs invalidate
 an in-flight preview so an old region is not displayed as current.
-
-The preview uses the grid and exclusion markers for the selected accepted
-origami's template. It displays at most 20,000 reproducibly sampled nearby
-localizations and reports the full nearby count. This limit affects only the
-scatter preview; composite reconstruction still uses all eligible localizations.
-If there are no accepted origami, the preview shows geometry only.
 
 ### Composite progress reporting
 
@@ -1713,17 +2387,23 @@ their combined effect is approximately a Gaussian of width
 `sqrt(sigma_nm**2 + global_sigma_nm**2)` (apart from discretization/truncation).
 It does not selectively correct seams or replace missing channel measurements.
 
-Marker exclusion applies only outside the normal rectangle, within the overlap
-extension. It has no effect inside the normal rectangle or when no overlap
-extension is used. It uses a Gaussian falloff instead of a hard radius. The control
-**Overlap marker exclusion σ (nm)** sets the width: a localization at distance d from the
+Marker exclusion applies throughout the normal image rectangle and any overlap
+extension, including when no overlap extension is used. It uses a Gaussian falloff
+instead of a hard radius. The control
+**Marker exclusion σ (nm)** sets the width: a localization at distance d from the
 nearest excluded barcode/fiducial site contributes `1 - exp(-d² / (2σ²))`.
 Signal is zero at the site, about 39% at 1σ, 86% at 2σ, and 99% at 3σ.
 Set σ to zero to disable exclusion. Overlapping marker neighborhoods use the
-nearest site rather than multiplying weights. The region preview fades points
-with these same weights; exported density uses weighted localization counts,
+nearest site rather than multiplying weights. The region preview shows a red
+Gaussian overlay with a **Marker signal removed** percentage scale (stronger red
+means more suppression), and fades points with the reconstruction weights.
+The overlay also appears in geometry-only previews without reading source
+localizations. Set the exclusion σ and preview again to see its width change.
+Exported density uses weighted localization counts,
 and reports include both raw retained counts and weighted counts. Existing saved
 `exclusion_radius_nm` values now specify σ when rebuilding a composite.
+The full-image simulated reference uses the same exclusion. Rebuild saved
+reconstructions (and threshold-sweep images) to apply this behavior to their pixels.
 
 The image-side geometry also has **Overlap blend width (nm)** and **Overlap
 blend height (nm)**. These define a second rectangle centered on the normal

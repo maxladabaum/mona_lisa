@@ -96,7 +96,7 @@ def test_loads_only_reconstruction_fields_and_preserves_results(tmp_path, with_c
     np.testing.assert_array_equal(actual['density'], expected['density'])
     assert actual['report'] == expected['report']
     assert any('skipping localization tables' in message for message in messages)
-    # Subsequent opens reuse source NPY data without rewriting it.
+    # Opening another view does not overwrite the first view's live arrays.
     cached = Path(owner.origami_source_points_nm.filename)
     before = cached.stat().st_mtime_ns
     load_reconstruction_from_analysis(path)
@@ -158,8 +158,10 @@ def test_saved_source_filters_are_honored_without_reading_unused_columns(tmp_pat
     owner = load_reconstruction_from_analysis(path, filter_series=evaluate)
     assert calls == ['photons']
     np.testing.assert_array_equal(owner.origami_source_points_nm, [[24.5, 3.5]])
-    # Cached coordinates already have the source filters applied.
-    np.testing.assert_array_equal(load_reconstruction_from_analysis(path).origami_source_points_nm, [[24.5, 3.5]])
+    # A new view rebuilds its working coordinates from the saved source filters.
+    reopened = load_reconstruction_from_analysis(path, filter_series=evaluate)
+    np.testing.assert_array_equal(reopened.origami_source_points_nm, [[24.5, 3.5]])
+    assert calls == ['photons', 'photons']
 
 
 def test_rejects_foreign_tiles_empty_runs_and_individual_tiles(tmp_path):
@@ -183,8 +185,10 @@ def test_gui_analysis_inputs_leave_region_editable_and_do_not_inherit_old_manife
     window = SimpleNamespace(result='old', result_inputs='old', reconstruction_owner=None,
                              rows={'unrelated': 'old'}, codebook={'old': 'old'}, batch_manifest={'old': 'old'},
                              variables={key: Variable(0) for key in asdict(settings())
-                                        if key not in ('average_species', 'mirror_x', 'mirror_y', 'normalize_overlap')},
-                             average=Variable(False), normalize_overlap=Variable(False), mirror_x=Variable(False), mirror_y=Variable(False),
+                                        if key not in ('average_species', 'mirror_x', 'mirror_y', 'normalize_overlap', 'bootstrap_count', 'bootstrap_seed', 'fiducial_normalization', 'fiducial_radius_nm')},
+                             bootstrap_enabled=Variable(False), bootstrap_count=Variable(250), bootstrap_seed=Variable(0),
+                             normalization=Variable('sum'), fiducial_radius=Variable(3),
+                             normalize_overlap=Variable(False), mirror_x=Variable(False), mirror_y=Variable(False),
                              region_widgets={'width': SimpleNamespace(configure=lambda **kwargs: None)},
                              figure=SimpleNamespace(clear=lambda: None), canvas=SimpleNamespace(draw_idle=lambda: None),
                              refresh_templates=lambda: None, first_params=lambda: params(),
@@ -197,16 +201,16 @@ def test_gui_analysis_inputs_leave_region_editable_and_do_not_inherit_old_manife
     assert 'Load the RGB picklist batch' in window.status.get()
 
 
-def test_checkpoint_coordinate_cache_reused_and_extended_for_new_tiles(tmp_path):
+def test_checkpoint_coordinates_use_temporary_storage_per_open_view(tmp_path):
     path = save_run(tmp_path, completed=(0,))
     owner = load_reconstruction_from_analysis(path)
     cached = Path(owner.origami_source_points_nm.filename)
     timestamp = cached.stat().st_mtime_ns
     messages = []
     reopened = load_reconstruction_from_analysis(path, messages.append)
-    assert Path(reopened.origami_source_points_nm.filename) == cached
+    assert Path(reopened.origami_source_points_nm.filename) != cached
     assert cached.stat().st_mtime_ns == timestamp
-    assert any('Reusing cached source coordinates' in message for message in messages)
+    np.testing.assert_array_equal(reopened.origami_source_points_nm, owner.origami_source_points_nm)
     save_analysis_session(tmp_path / 'tile-00000001.paintanalysis',
                           dict(run_id='run-1', index=1, mode='multi', bounds=(20., 40., 0., 20.),
                                payload=dict(templates=[dict(name='red', picks=picks((20, 0)), params=params())],

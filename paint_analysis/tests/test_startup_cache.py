@@ -1,65 +1,49 @@
-import json
-import tempfile
-import unittest
-from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
-from paint_analysis_gui import (
-    LATEST_DEVELOPMENT_SESSION_FILE,
-    PaintAnalysisApp,
-    latest_development_session_request,
-    set_next_startup_session,
-)
+import paint_analysis_gui as gui
+from session_cache import remove_legacy_session_caches
 
 
-class StartupCacheTests(unittest.TestCase):
-    def test_cache_requires_approval_and_approval_is_consumed(self):
-        with tempfile.TemporaryDirectory() as directory:
-            folder = Path(directory)
-            source = folder / "localizations.csv"
-            source.touch()
-            request = (source, {"method": "none"})
-            latest = folder / LATEST_DEVELOPMENT_SESSION_FILE.name
-            latest.write_text(json.dumps({"source_path": str(source), "settings": request[1]}))
+def test_close_does_not_offer_or_write_restart_cache(monkeypatch):
+    prompt = Mock(side_effect=AssertionError('Unexpected cache prompt'))
+    monkeypatch.setattr(gui.messagebox, 'askyesno', prompt)
+    app = SimpleNamespace(destroy=Mock())
+    gui.PaintAnalysisApp._on_close(app)
+    prompt.assert_not_called()
+    app.destroy.assert_called_once()
 
-            self.assertEqual(latest_development_session_request(folder), request)
-            self.assertIsNone(latest_development_session_request(folder, next_startup=True))
-            set_next_startup_session(request, folder)
-            self.assertEqual(latest_development_session_request(folder, next_startup=True), request)
-            self.assertIsNone(latest_development_session_request(folder, next_startup=True))
 
-            set_next_startup_session(request, folder)
-            set_next_startup_session(None, folder)
-            self.assertIsNone(latest_development_session_request(folder, next_startup=True))
-            self.assertTrue(latest.exists())
+def test_load_reads_requested_source_without_restoring_old_correction(tmp_path, monkeypatch):
+    source = tmp_path / 'source.csv'
+    source.write_text('frame,x,y\n0,1,2\n')
+    results = []
+    app = SimpleNamespace(
+        _file_dialog_initial_dir=lambda: tmp_path, _remember_file_dialog_dir=Mock(),
+        _show_load_progress=Mock(), _load_progress_callback=Mock(), status=Mock(),
+        _run_worker=lambda fn: results.append(fn()),
+    )
+    monkeypatch.setattr(gui.filedialog, 'askopenfilename', lambda **kwargs: str(source))
+    gui.PaintAnalysisApp.load_file(app)
+    kind, loaded = results[0]
+    assert kind == 'loaded'
+    assert loaded.locs.x.tolist() == [1]
+    assert list(tmp_path.iterdir()) == [source]
 
-    def test_close_saves_yes_or_no_and_closes_window(self):
-        request = (Path("localizations.csv"), {})
-        for answer in (True, False):
-            with self.subTest(answer=answer), patch.dict("os.environ", {}, clear=True), \
-                    patch("paint_analysis_gui.latest_development_session_request", return_value=request), \
-                    patch("paint_analysis_gui.messagebox.askyesno", return_value=answer) as prompt, \
-                    patch("paint_analysis_gui.set_next_startup_session") as save:
-                app = SimpleNamespace(destroy=Mock())
-                PaintAnalysisApp._on_close(app)
-                prompt.assert_called_once()
-                self.assertEqual(prompt.call_args.kwargs["default"], "no")
-                save.assert_called_once_with(request if answer else None)
-                app.destroy.assert_called_once()
 
-    def test_startup_without_approval_does_not_start_worker(self):
-        app = SimpleNamespace(loaded=None, session_load_in_progress=False, _run_worker=Mock())
-        with patch("paint_analysis_gui.latest_development_session_request", return_value=None) as request:
-            PaintAnalysisApp._restore_latest_development_session(app)
-        request.assert_called_once_with(next_startup=True)
-        app._run_worker.assert_not_called()
-
-    def test_failed_save_keeps_window_open(self):
-        app = SimpleNamespace(destroy=Mock())
-        with patch("paint_analysis_gui.latest_development_session_request", return_value=None), \
-                patch("paint_analysis_gui.set_next_startup_session", side_effect=OSError("disk full")), \
-                patch("paint_analysis_gui.messagebox.showerror") as error:
-            PaintAnalysisApp._on_close(app)
-        error.assert_called_once()
-        app.destroy.assert_not_called()
+def test_cleanup_is_limited_to_known_legacy_cache_files(tmp_path):
+    generated = [tmp_path / ('session-' + 'a' * 24 + '.h5'),
+                 tmp_path / ('.session-' + 'b' * 24 + '.h5.123.tmp'),
+                 tmp_path / 'latest-session.json', tmp_path / 'next-startup-session.json']
+    protected = [tmp_path / 'saved.paintanalysis', tmp_path / 'corrected.csv',
+                 tmp_path / 'source.h5', tmp_path / 'session-user.h5']
+    for path in generated + protected:
+        path.write_bytes(b'retained data')
+    link = tmp_path / ('session-' + 'c' * 24 + '.h5')
+    link.symlink_to(protected[2])
+    count, size = remove_legacy_session_caches(tmp_path)
+    assert count == len(generated)
+    assert size == len(generated) * len(b'retained data')
+    assert all(not path.exists() for path in generated)
+    assert all(path.read_bytes() == b'retained data' for path in protected)
+    assert link.is_symlink()

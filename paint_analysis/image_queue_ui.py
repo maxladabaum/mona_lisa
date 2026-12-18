@@ -4,13 +4,15 @@ import queue
 import threading
 import traceback
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from workspace_tab import WorkspaceTab
+from tkinter import filedialog, ttk
+import tab_dialogs as messagebox
 
 from image_analysis_queue import ImageAnalysisQueue, read_queue_pairs, validate_pairs
 from error_dialog import show_analysis_error
 
 
-class ImageQueueWindow(tk.Toplevel):
+class ImageQueueWindow(WorkspaceTab):
     def __init__(self, app):
         super().__init__(app)
         self.app = app
@@ -272,7 +274,7 @@ class ImageQueueWindow(tk.Toplevel):
 
     def close(self):
         if self.running:
-            messagebox.showinfo("Queue running", "Use Pause after current tile before closing this window.", parent=self)
+            messagebox.showinfo("Queue running", "Use Pause after current tile before closing this tab.", parent=self)
             return
         self.grab_release()
         self.after_cancel(self.poll_id)

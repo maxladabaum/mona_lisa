@@ -53,7 +53,7 @@ def test_rerun_replaces_lines_and_missing_trace_clears_plot():
     assert "Apply RCC" in app.drift_axis.texts[0].get_text()
 
 
-def test_gui_correction_cache_restore_and_new_file_refresh_drift_plot(monkeypatch):
+def test_gui_correction_and_new_file_refresh_drift_plot(monkeypatch, tmp_path):
     import tkinter as tk
     from tkinter import ttk
     monkeypatch.setenv("PAINT_ANALYSIS_DISABLE_DEVELOPMENT_CACHE", "1")
@@ -90,13 +90,11 @@ def test_gui_correction_cache_restore_and_new_file_refresh_drift_plot(monkeypatc
         info_prompt.assert_called_once()
         assert "drift_plot_window" not in app.__dict__
         for label in ("Picasso RCC", "Picasso AIM; estimated from filtered localizations", "Drift file: drift.csv"):
-            app.development_session_cache_path = Path('previous-correction.h5')
             app.worker_queue.put(("result", ("correction", {
                 "source_path": loaded.path, "locs": raw.copy(), "drift": trace, "label": label,
             })))
             app._poll_worker()
             assert not errors
-            assert app.development_session_cache_path is None
             if "drift_plot_window" not in app.__dict__:
                 button.invoke()
             np.testing.assert_allclose(app.drift_axis.lines[0].get_ydata(), [100, 200, 300])
@@ -114,17 +112,18 @@ def test_gui_correction_cache_restore_and_new_file_refresh_drift_plot(monkeypatc
         })))
         app._poll_worker()
         assert len(app.drift_axis.lines) == 0
-        app.worker_queue.put(("result", ("cached_session", {
-            "loaded": loaded, "source_path": loaded.path, "locs": raw.copy(), "drift": trace,
-            "label": "Restored AIM", "restored_from_cache": True,
-        })))
-        app._poll_worker()
-        app._poll_worker()
-        assert not errors
-        assert "Restored AIM" in app.drift_plot_summary.get()
-        assert len(app.drift_axis.lines) == 2
+        from session_cache import TransientArrayCache, track_mapped_array
+        owner = TransientArrayCache(tmp_path / 'scratch')
+        directory = owner.directory
+        old_points = track_mapped_array(np.memmap(directory / 'old.bin', mode='w+', dtype=float, shape=(10, 2)))
+        app.origami_staged_candidates = (old_points,)
+        app.origami_coarse_preview = SimpleNamespace(regions=old_points)
+        app._origami_saved_classifications = {'old': old_points}
+        app._tiled_control = {'run': {'source': old_points}}
+        del owner, old_points
         app._after_load(loaded, render_raw=False)
         assert len(app.drift_axis.lines) == 0
+        assert not directory.exists()
     finally:
         app.destroy()
         tk._default_root = previous_root
