@@ -106,6 +106,8 @@ class OrigamiPickResult:
     orientation_flipped: np.ndarray = field(default_factory=lambda: np.empty(0, dtype=bool))
     orientation_ambiguous: np.ndarray = field(default_factory=lambda: np.empty(0, dtype=bool))
     alignment_pose_history: list[list[dict]] = field(default_factory=list)
+    expanded_aligned_regions: list[np.ndarray] | None = None
+    crop_extra_margin_nm: float = 0.0
 
     @property
     def accepted_regions(self) -> list[np.ndarray]:
@@ -188,6 +190,9 @@ def concatenate_origami_pick_results(results: list[OrigamiPickResult], *, shared
     return OrigamiPickResult(
         regions=[region for result in results for region in result.regions],
         aligned_regions=[region for result in results for region in result.aligned_regions],
+        expanded_aligned_regions=([region for result in results for region in result.expanded_aligned_regions]
+                                  if all(result.expanded_aligned_regions is not None for result in results) else None),
+        crop_extra_margin_nm=min(result.crop_extra_margin_nm for result in results),
         accepted_mask=concatenate("accepted_mask"),
         point_counts=concatenate("point_counts"),
         original_point_counts=concatenate("original_point_counts"),

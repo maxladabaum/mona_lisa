@@ -153,7 +153,9 @@ class ReconstructionArchive:
         fields = self.fields(ref)
         keys = ('rows', 'columns', 'spacing_x_nm', 'spacing_y_nm', 'mirror_all_templates',
                 'mirror_template_y', 'column_offsets_nm', 'alignment_template_overlay_points_nm',
-                '_checkpoint_preview', '_reconstruction_grid_nm', '_reconstruction_exclusions_nm')
+                '_checkpoint_preview', '_reconstruction_grid_nm', '_reconstruction_exclusions_nm',
+                'corner_filter_settings', 'corner_filter_passed', 'corner_filter_counts', 'corner_filter_sites',
+                'crop_extra_margin_nm', 'boundary_settings', 'boundary_base_qc', 'boundary_outside_fraction', 'boundary_outside_count', 'boundary_passed')
         params = {key: self.decode(fields[key]) for key in keys if key in fields}
         for key in ('logical_model', 'digital_pixel_model', 'shared_alignment_template'):
             if key not in fields or fields[key] is None:

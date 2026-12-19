@@ -51,3 +51,29 @@ def test_normal_save_does_not_close_app():
                           status=Mock(), destroy=Mock())
     PaintAnalysisApp._complete_origami_analysis_io(app, Path('saved.paintanalysis'), False, None, None)
     app.destroy.assert_not_called()
+
+
+@pytest.mark.parametrize('choice', [True, False, None])
+def test_close_cancels_processing_without_file_io_warning(choice):
+    from threading import Event
+    event = Event()
+    app = SimpleNamespace(origami_multi_template_results={'A': {}}, analysis_io_busy=True,
+                          _classification_update_cancel=event, _origami_analysis_io=Mock(), destroy=Mock())
+    with patch('paint_analysis_gui.messagebox.askyesnocancel', return_value=choice) as prompt, \
+         patch('paint_analysis_gui.messagebox.showinfo') as info:
+        PaintAnalysisApp._on_close(app)
+    assert event.is_set()
+    assert not app.analysis_io_busy
+    assert not hasattr(app, '_classification_update_cancel')
+    info.assert_not_called()
+    prompt.assert_called_once()
+    assert app.destroy.call_count == int(choice is False)
+    assert app._origami_analysis_io.call_count == int(choice is True)
+
+
+def test_actual_file_io_remains_protected():
+    app = SimpleNamespace(analysis_io_busy=True, destroy=Mock())
+    with patch('paint_analysis_gui.messagebox.showinfo') as info:
+        PaintAnalysisApp._on_close(app)
+    info.assert_called_once()
+    app.destroy.assert_not_called()

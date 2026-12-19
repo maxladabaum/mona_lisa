@@ -799,7 +799,7 @@ def saved_gallery_classification(app, result, index):
     picks, original = active
     if not original.get("classification_method"):
         return None
-    selected = np.flatnonzero(picks.accepted_mask)
+    selected = np.flatnonzero(getattr(result, '_boundary_gallery_mask', picks.accepted_mask))
     if len(selected) != len(result.aligned_points) or not 0 <= index < len(selected):
         return None
     candidate = int(selected[index])
@@ -842,6 +842,9 @@ def selected_classification_has_assignments(app) -> bool:
         return bool(params.get("_unclassified_display") and picks is not None and picks.accepted_count > 0)
     payload = getattr(app, "origami_multi_template_results", {}).get(selector.get(), {})
     picks = payload.get("picks")
+    if picks is not None and app.origami_plot_option.get() in ('Individual origami gallery', 'Individual site assignments', 'Selected origami detail'):
+        from boundary_filter import gallery_mask
+        return bool(np.any(gallery_mask(app.origami_multi_template_results, selector.get())))
     return picks is not None and picks.accepted_count > 0
 
 
@@ -4079,6 +4082,7 @@ class PaintAnalysisApp(tk.Tk):
         self.origami_show_corner_diagnostics = tk.BooleanVar(value=False)
         self.origami_show_coarse_detection = tk.BooleanVar(value=False)
         self.origami_coarse_detection_artists: list[Any] = []
+        self.origami_show_boundary_filter = tk.BooleanVar(value=False)
         self.origami_show_site_diagnostics = tk.BooleanVar(
             value=DEFAULT_ORIGAMI_SHOW_SITE_DIAGNOSTICS
         )
@@ -4103,6 +4107,9 @@ class PaintAnalysisApp(tk.Tk):
         self.origami_gallery_page = tk.IntVar(value=1)
         self.origami_gallery_page_size = tk.StringVar(value="64")
         self.origami_gallery_resolution = tk.StringVar(value="1×")
+        self.origami_crop_expansion_nm = tk.StringVar(value="40")
+        self.origami_plot_height = tk.StringVar(value="auto")
+        self.origami_plot_height_input = tk.StringVar(value="auto")
         self.origami_review_filter = tk.StringVar(value="All unclassified")
         self.origami_sweep_parameter = tk.StringVar(value="support")
         self.origami_sweep_values = tk.StringVar(value="")
@@ -4753,8 +4760,11 @@ class PaintAnalysisApp(tk.Tk):
         self.notebook.add(origami_tab, text="Classification")
         self.origami_tab = origami_tab
 
-        self.origami_workspace = ttk.Frame(origami_tab)
-        self.origami_workspace.grid(row=0, column=0, sticky="nsew")
+        from scrollable_plot import ScrollablePlot, WrappingControls
+        self.origami_page_scroll = ScrollablePlot(origami_tab)
+        self.origami_page_scroll.grid(row=0, column=0, sticky="nsew")
+        self.origami_workspace = ttk.Frame(self.origami_page_scroll.viewport)
+        self.origami_page_scroll.attach(self.origami_workspace, follow_content=True)
         self.origami_workspace.columnconfigure(1, weight=1)
         self.origami_workspace.rowconfigure(0, weight=1)
 
@@ -4763,7 +4773,7 @@ class PaintAnalysisApp(tk.Tk):
         # especially with macOS display scaling. Keep a useful plot area while
         # giving the controls enough width even before fullscreen is enabled.
         self.origami_sidebar = ttk.Frame(self.origami_workspace, width=370, padding=(6, 6, 4, 6))
-        self.origami_sidebar.grid(row=0, column=0, sticky="nsew")
+        self.origami_sidebar.grid(row=0, column=0, columnspan=2 if self.__dict__.get('_origami_workspace_stacked') else 1, sticky="nsew")
         self.origami_sidebar.grid_propagate(False)
         self.origami_sidebar.columnconfigure(0, weight=1)
         self.origami_sidebar.rowconfigure(1, weight=1)
@@ -5347,11 +5357,6 @@ class PaintAnalysisApp(tk.Tk):
             row=10, column=0, sticky="ew", pady=(9, 0)
         )
 
-        ttk.Button(
-            identify_fields, text="6 · Reconstruct Composite Image…",
-            command=self._open_origami_composite,
-        ).grid(row=11, column=0, sticky="ew", pady=(9, 0))
-
         overlay_fields = stage_frame("Overlay", "Overlay and Statistics")
         overlay_form = ttk.Frame(overlay_fields)
         overlay_form.grid(row=1, column=0, sticky="ew")
@@ -5493,21 +5498,23 @@ class PaintAnalysisApp(tk.Tk):
                    command=self.open_reconstruction_session).grid(row=2, column=0, columnspan=3, sticky="ew", pady=(5, 0))
         ttk.Button(analysis_files, text="Classify Unclassified Only",
                    command=self.reclassify_saved_measurements).grid(row=3, column=0, columnspan=3, sticky="ew", pady=(5, 0))
+        ttk.Button(analysis_files, text="6 · Reconstruct Composite Image…",
+                   command=self._open_origami_composite).grid(row=4, column=0, columnspan=3, sticky="ew", pady=(5, 0))
         ttk.Button(analysis_files, text="Load Image Manifest…",
-                   command=self.load_classification_manifest).grid(row=4, column=0, columnspan=2, sticky="ew", pady=(5, 0))
+                   command=self.load_classification_manifest).grid(row=5, column=0, columnspan=2, sticky="ew", pady=(5, 0))
         ttk.Button(analysis_files, text="Clear manifest",
-                   command=self.clear_classification_manifest).grid(row=4, column=2, sticky="ew", padx=(5, 0), pady=(5, 0))
+                   command=self.clear_classification_manifest).grid(row=5, column=2, sticky="ew", padx=(5, 0), pady=(5, 0))
         ttk.Label(analysis_files, textvariable=self.origami_manifest_label, wraplength=280).grid(
-            row=5, column=0, columnspan=3, sticky="ew", pady=(3, 0))
+            row=6, column=0, columnspan=3, sticky="ew", pady=(3, 0))
         parallel_tiles = ttk.Checkbutton(
             analysis_files, text="Parallel saved tile loading", variable=self.parallel_saved_tile_loading)
-        parallel_tiles.grid(row=7, column=0, columnspan=3, sticky="w", pady=(5, 0))
+        parallel_tiles.grid(row=8, column=0, columnspan=3, sticky="w", pady=(5, 0))
         WidgetTooltip(parallel_tiles,
                       "Read, decode and prepare saved tiles concurrently; merge their arrays in parallel. "
                       "Enabled by default; turn off to compare speed on your drive. "
                       "Applies the next time you load or resume a tiled analysis.")
         simulation_width = ttk.Frame(analysis_files)
-        simulation_width.grid(row=6, column=0, columnspan=3, sticky="ew", pady=(5, 0))
+        simulation_width.grid(row=7, column=0, columnspan=3, sticky="ew", pady=(5, 0))
         ttk.Label(simulation_width, text="Simulated FWHM (nm)").pack(side="left")
         width_entry = ttk.Entry(simulation_width, textvariable=self.origami_expected_fwhm_nm, width=10)
         width_entry.pack(side="right", fill="x", expand=True, padx=(8, 0))
@@ -5518,7 +5525,7 @@ class PaintAnalysisApp(tk.Tk):
         width_entry.bind('<FocusOut>', self._redraw_design_simulation)
 
         restart_controls = ttk.LabelFrame(analysis_files, text="Fast restart — current analysis only", padding=4)
-        restart_controls.grid(row=8, column=0, columnspan=3, sticky="ew", pady=(7, 0))
+        restart_controls.grid(row=9, column=0, columnspan=3, sticky="ew", pady=(7, 0))
         restart_controls.columnconfigure((0, 1), weight=1)
         keep_cache = ttk.Checkbutton(restart_controls, text="Cache current analysis on close",
                                     variable=self.fast_restart_on_close)
@@ -5541,12 +5548,14 @@ class PaintAnalysisApp(tk.Tk):
         self.origami_plot_area = ttk.Frame(self.origami_workspace, padding=(4, 4, 6, 4))
         self.origami_plot_area.grid(row=0, column=1, sticky="nsew")
         self.origami_plot_area.columnconfigure(0, weight=1)
+        self.origami_page_scroll.viewport.bind('<Configure>', self._layout_origami_workspace, add='+')
         self.origami_plot_area.rowconfigure(1, weight=1)
         self.origami_plot_header = ttk.Frame(self.origami_plot_area)
         self.origami_plot_header.grid(row=0, column=0, sticky="ew", pady=(0, 4))
         self.origami_plot_header.columnconfigure(2, weight=1)
-        threshold_controls = ttk.Frame(self.origami_plot_header)
-        threshold_controls.grid(row=2, column=0, columnspan=9, sticky='w', pady=4)
+        threshold_controls = WrappingControls(self.origami_plot_header)
+        self.origami_threshold_controls = threshold_controls
+        threshold_controls.grid(row=3, column=0, columnspan=9, sticky='ew', pady=4)
         ttk.Label(threshold_controls, text='ON threshold (locs / group position):').pack(side='left')
         threshold_entry = ttk.Entry(threshold_controls, textvariable=self.origami_min_site_localizations, width=9)
         threshold_entry.pack(side='left', padx=6)
@@ -5628,8 +5637,69 @@ class PaintAnalysisApp(tk.Tk):
         WidgetTooltip(popout_button, "Open a snapshot of the current plot in a new tab with its own navigation toolbar.")
         WidgetTooltip(fullscreen_button, "Toggle full screen while keeping display settings and plot navigation available; press Escape to restore the layout.")
 
-        selector_sort = ttk.Frame(self.origami_plot_header)
-        selector_sort.grid(row=3, column=0, columnspan=9, sticky="w", pady=(4, 0))
+        boundary_bar = ttk.LabelFrame(self.origami_plot_header, text='Aligned origami boundary filter — all designs', padding=4)
+        self.origami_boundary_bar = boundary_bar
+        boundary_bar.grid(row=4, column=0, columnspan=9, sticky='ew')
+        boundary_bar.columnconfigure(0, weight=1)
+        boundary_controls = WrappingControls(boundary_bar)
+        boundary_controls.grid(row=0, column=0, sticky='ew')
+        boundary_bar = boundary_controls
+        self.origami_boundary_enabled = tk.BooleanVar(value=False)
+        ttk.Checkbutton(boundary_bar, text='Enable', variable=self.origami_boundary_enabled).pack(side='left')
+        self.origami_boundary_fields = {}
+        self.origami_boundary_widgets = {}
+        self.origami_boundary_use_grid = tk.BooleanVar(value=True)
+        self.origami_boundary_limit_mode = tk.StringVar(value='percentage')
+        limit_selector = ttk.Combobox(boundary_bar, textvariable=self.origami_boundary_limit_mode,
+                                      values=('percentage', 'count'), state='readonly', width=11)
+        limit_selector.pack(side='left', padx=5)
+        limit_selector.bind('<<ComboboxSelected>>', self._toggle_boundary_limit_mode)
+        for key, label, default in (('left', 'Left X', '-60'), ('right', 'Right X', '60'),
+                                    ('bottom', 'Bottom Y', '-20'), ('top', 'Top Y', '20'),
+                                    ('padding', 'Padding nm', '5'), ('maximum_percent', 'Max outside %', '10'),
+                                    ('maximum_count', 'Max outside count', '10')):
+            ttk.Label(boundary_bar, text=label).pack(side='left', padx=(6, 2))
+            var = tk.StringVar(value=default)
+            self.origami_boundary_fields[key] = var
+            entry = ttk.Entry(boundary_bar, textvariable=var, width=6)
+            entry.pack(side='left')
+            self.origami_boundary_widgets[key] = entry
+            if key in ('left', 'right', 'bottom', 'top'):
+                entry.configure(state='readonly')
+        self._toggle_boundary_limit_mode()
+        ttk.Checkbutton(boundary_bar, text='Use full grid bounds', variable=self.origami_boundary_use_grid,
+                        command=self._toggle_boundary_grid_bounds).pack(side='left', padx=5)
+        ttk.Button(boundary_bar, text='Apply boundary filter', command=self._apply_boundary_filter).pack(side='left')
+        ttk.Label(boundary_bar, text='Extra crop margin (nm/side)').pack(side='left')
+        crop_margin_entry = ttk.Entry(boundary_bar, textvariable=self.origami_crop_expansion_nm, width=8)
+        crop_margin_entry.pack(side='left')
+        crop_margin_entry.bind('<Return>', lambda event: self._expand_origami_crops())
+        WidgetTooltip(crop_margin_entry, "Extra margin on each side of the original saved crop. Accepts nonnegative decimal values; 0 restores the original inspection crop. Changes do not accumulate and are limited to saved candidate points.")
+        ttk.Button(boundary_bar, text='Apply crop margin', command=self._expand_origami_crops).pack(side='left')
+        ttk.Button(boundary_bar, text='Cancel update', command=self._cancel_classification_update).pack(side='left')
+        corner_bar = ttk.LabelFrame(self.origami_plot_header, text='Corner support filter — all designs', padding=4)
+        self.origami_corner_bar = corner_bar
+        corner_bar.grid(row=5, column=0, columnspan=9, sticky='ew')
+        corner_bar.columnconfigure(0, weight=1)
+        corner_controls = WrappingControls(corner_bar)
+        corner_controls.grid(row=0, column=0, sticky='ew')
+        corner_bar = corner_controls
+        self.origami_corner_filter_enabled = tk.BooleanVar(value=False)
+        self.origami_corner_filter_radius = tk.StringVar(value='3')
+        self.origami_corner_filter_minimum = tk.StringVar(value='3')
+        ttk.Checkbutton(corner_bar, text='Require corner support', variable=self.origami_corner_filter_enabled).pack(side='left')
+        for label, var in (('Site radius (nm)', self.origami_corner_filter_radius),
+                           ('Min locs / corner site', self.origami_corner_filter_minimum)):
+            ttk.Label(corner_bar, text=label).pack(side='left', padx=(8, 2))
+            ttk.Entry(corner_bar, textvariable=var, width=7).pack(side='left')
+        ttk.Button(corner_bar, text='Apply corner support filter', command=self._apply_corner_filter).pack(side='left', padx=8)
+        ttk.Label(corner_bar, text='Every outer alignment mark must pass. Uses saved poses; no refitting.').pack(side='left')
+        self.origami_filter_statistics = tk.StringVar(value='Filter statistics: load a completed analysis.')
+        self.origami_filter_statistics_label = ttk.Label(self.origami_plot_header, textvariable=self.origami_filter_statistics, wraplength=600)
+        self.origami_filter_statistics_label.grid(row=6, column=0, columnspan=9, sticky='ew', pady=4)
+        selector_sort = WrappingControls(self.origami_plot_header)
+        self.origami_classification_sort_frame = selector_sort
+        selector_sort.grid(row=1, column=3, columnspan=6, sticky="ew", pady=(4, 0))
         ttk.Label(selector_sort, text="Classification sort").pack(side="left", padx=(0, 6))
         self.origami_classification_sort_combo = ttk.Combobox(
             selector_sort, textvariable=self.origami_classification_sort,
@@ -5641,6 +5711,12 @@ class PaintAnalysisApp(tk.Tk):
             variable=self.origami_classification_sort_descending,
             command=self._refresh_origami_classification_sort).pack(side="left", padx=8)
         ttk.Button(selector_sort, text="Density RMSE…", command=self._open_density_rmse).pack(side="left", padx=8)
+        ttk.Label(selector_sort, text="Plot view height (px)").pack(side="left", padx=(8, 2))
+        plot_height_entry = ttk.Entry(selector_sort, textvariable=self.origami_plot_height_input, width=8)
+        plot_height_entry.pack(side="left")
+        plot_height_entry.bind('<Return>', lambda event: self._apply_origami_plot_height())
+        ttk.Button(selector_sort, text="Apply height", command=self._apply_origami_plot_height).pack(side="left", padx=4)
+        WidgetTooltip(plot_height_entry, "Height of every Classification plot in pixels. Enter auto to size plots automatically. The whole page scrolls vertically.")
         WidgetTooltip(self.origami_classification_sort_combo,
             "Order the Classification dropdown and Origami type counts histogram by design, code, accepted count, number of digital pixels ON, color, or XY shift. "
             "Digital pixels ON counts logical barcode pixels, excluding permanent fiducials. "
@@ -5653,7 +5729,7 @@ class PaintAnalysisApp(tk.Tk):
             padding=(6, 3),
         )
         self.origami_qc_display_bar.grid(
-            row=4, column=0, columnspan=9, sticky="ew", pady=(4, 0)
+            row=7, column=0, columnspan=9, sticky="ew", pady=(4, 0)
         )
         self.origami_qc_display_note = ttk.Label(
             self.origami_qc_display_bar,
@@ -5680,7 +5756,7 @@ class PaintAnalysisApp(tk.Tk):
                 "Show corner support diagnostics",
                 self.origami_show_corner_diagnostics,
                 self._toggle_origami_corner_diagnostics,
-                "Show required corner marks, exact counting radii, and count/minimum: green passes, red fails. Uses cropped aligned points and saved fit settings. Zoom to 12 or fewer candidates for details.",
+                "Show required corner marks, exact counting radii, and count/minimum: green passes, red fails. Uses cropped aligned points and saved fit settings. In galleries, apply the corner support filter to show saved PASS/FAIL decisions. In the overview, zoom to 12 or fewer candidates for details.",
             ),
             (
                 "Show theoretical overlay bright",
@@ -5747,13 +5823,20 @@ class PaintAnalysisApp(tk.Tk):
         )
         qc_display_controls: list[ttk.Checkbutton] = []
         for control_index, (text, variable, command, help_text) in enumerate(qc_display_specs):
+            holder = ttk.Frame(self.origami_qc_display_bar) if text == 'Show digital-group ON/OFF' else None
             control = ttk.Checkbutton(
-                self.origami_qc_display_bar,
+                holder if holder is not None else self.origami_qc_display_bar,
                 text=text,
                 variable=variable,
                 command=command,
             )
-            control.grid(
+            if holder is not None:
+                control.pack(anchor='w')
+                boundary_toggle = ttk.Checkbutton(holder, text='Show boundary filter',
+                    variable=self.origami_show_boundary_filter, command=self._toggle_boundary_display)
+                boundary_toggle.pack(anchor='w')
+                WidgetTooltip(boundary_toggle, 'Green gallery border: boundary pass. Red: boundary fail. Boundary-rejected candidates remain in their design gallery. This does not change acceptance.')
+            (holder if holder is not None else control).grid(
                 row=1 + control_index // 3,
                 column=control_index % 3,
                 sticky="w",
@@ -5761,7 +5844,7 @@ class PaintAnalysisApp(tk.Tk):
                 pady=1,
             )
             WidgetTooltip(control, help_text)
-            qc_display_controls.append(control)
+            qc_display_controls.append(holder if holder is not None else control)
         self.origami_type_order_button = ttk.Button(
             self.origami_qc_display_bar, text="Type-count x-axis order…",
             command=self._edit_origami_type_count_order)
@@ -5826,7 +5909,9 @@ class PaintAnalysisApp(tk.Tk):
         self.origami_figure = Figure(figsize=(8, 6), dpi=100)
         self.origami_figure.suptitle("1. Load source   2. Identify   3. Overlay")
         self.origami_canvas = FigureCanvasTkAgg(self.origami_figure, master=self.origami_plot_area)
+        self.origami_canvas.get_tk_widget().configure(width=1, height=700)
         self.origami_canvas.get_tk_widget().grid(row=1, column=0, sticky="nsew")
+        self.origami_canvas.mpl_connect("draw_event", self._resize_scrollable_origami_plot)
         self.origami_canvas.mpl_connect("button_press_event", self._on_origami_canvas_click)
         self.origami_canvas.mpl_connect("draw_event", self._on_origami_source_draw)
 
@@ -5866,6 +5951,7 @@ class PaintAnalysisApp(tk.Tk):
         self.origami_toolbar_frame = ttk.Frame(self.origami_plot_area)
         self.origami_toolbar_frame.grid(row=3, column=0, sticky="ew")
         self.origami_toolbar = OrigamiToolbar(self.origami_canvas, self.origami_toolbar_frame, self)
+        self.origami_page_scroll.bind_page_wheel(self.origami_plot_area)
 
         # Include the canvas and content padding, where the pointer can land
         # between controls. Consume the wheel here before plot/root bindings.
@@ -6262,6 +6348,10 @@ class PaintAnalysisApp(tk.Tk):
             self.status.set(f"The detected-site overlay is {state} for the identification overview.")
 
     def _toggle_origami_corner_diagnostics(self) -> None:
+        if self.origami_plot_option.get() in {
+                "Individual origami gallery", "Individual site assignments", "Selected origami detail"}:
+            self.render_origami_plot()
+            return
         if (self.origami_last_rendered_plot_option == "Identified origami match ROI"
                 and self.origami_selected_match_index is not None):
             self._plot_identified_origami_match_roi(self.origami_selected_match_index)
@@ -6269,7 +6359,29 @@ class PaintAnalysisApp(tk.Tk):
                 "Identified origami template matches", "Random ROI inspection"}:
             self._refresh_origami_footprints()
         else:
-            self.status.set("Corner diagnostics are available in fitted-candidate overview and inspection views.")
+            self.status.set("Corner diagnostics are available in individual galleries, fitted-candidate overview, and inspection views.")
+
+    def _toggle_boundary_display(self):
+        self.render_origami_plot()
+        if self.origami_show_boundary_filter.get():
+            self.status.set('Boundary borders: green = pass, red = fail. Boundary-rejected origami remain in their design gallery but are excluded from reconstruction.')
+
+    def _draw_boundary_gallery_border(self, axis, result, index, x, y, width, height):
+        toggle = self.__dict__.get('origami_show_boundary_filter')
+        if toggle is None or not toggle.get():
+            return
+        saved = saved_gallery_classification(self, result, index)
+        if saved is None:
+            return
+        params, candidate, _reason = saved
+        if not params.get('boundary_settings', {}).get('enabled'):
+            return
+        passed = params.get('boundary_passed', ())
+        if candidate >= len(passed):
+            return
+        from matplotlib.patches import Rectangle
+        axis.add_patch(Rectangle((x+.5, y+.5), max(width-1, 0), max(height-1, 0),
+            fill=False, edgecolor='#22c55e' if passed[candidate] else '#ef4444', linewidth=2, zorder=20))
 
     def _toggle_origami_site_diagnostics(self) -> None:
         if self.origami_last_rendered_plot_option in {"Individual origami gallery", "Individual site assignments", "Aligned density"}:
@@ -6455,17 +6567,21 @@ class PaintAnalysisApp(tk.Tk):
             self.origami_sidebar.grid_remove()
             self.origami_sidebar_toggle_button.configure(text="Show Controls")
         else:
-            self.origami_sidebar.grid(row=0, column=0, sticky="nsew")
+            self.origami_sidebar.grid(row=0, column=0, columnspan=2 if self.__dict__.get('_origami_workspace_stacked') else 1, sticky="nsew")
             self.origami_sidebar_toggle_button.configure(text="Plot Only")
         self.after_idle(self.origami_canvas.draw_idle)
 
     def _layout_origami_plot_header(self, event: tk.Event) -> None:
+        stats = self.__dict__.get('origami_filter_statistics_label')
+        if stats is not None:
+            stats.configure(wraplength=max(100, event.width-20))
         compact = int(event.width) < 1050
+        narrow = int(event.width) < 850
         # Height changes also emit Configure. Reapplying every grid placement
         # during a canvas redraw needlessly restarts Tk's layout work.
-        if getattr(self, "origami_plot_header_compact", None) == compact:
+        if getattr(self, "origami_plot_header_compact", None) == (compact, narrow):
             return
-        self.origami_plot_header_compact = compact
+        self.origami_plot_header_compact = (compact, narrow)
         if compact:
             self.origami_sidebar_toggle_button.grid_configure(row=0, column=0, padx=(0, 6), pady=(0, 3))
             self.origami_view_label.grid_configure(row=0, column=1, padx=(0, 4), pady=(0, 3))
@@ -6486,11 +6602,27 @@ class PaintAnalysisApp(tk.Tk):
             self.origami_match_panel_combo.grid_configure(row=0, column=6, columnspan=1, padx=(0, 6), pady=0, sticky="ew")
             self.origami_popout_button.grid_configure(row=0, column=7, padx=(0, 4), pady=0)
             self.origami_fullscreen_button.grid_configure(row=0, column=8, padx=0, pady=0)
+        if narrow:
+            self.origami_template_result_combo.grid_configure(row=1, column=1, columnspan=8)
+            self.origami_match_label.grid_configure(row=3, column=0)
+            self.origami_match_panel_combo.grid_configure(row=3, column=1, columnspan=5)
+            self.origami_popout_button.grid_configure(row=3, column=7)
+            self.origami_fullscreen_button.grid_configure(row=3, column=8)
+        for name, row in (('origami_threshold_controls', 3), ('origami_boundary_bar', 4),
+                          ('origami_corner_bar', 5), ('origami_filter_statistics_label', 6),
+                          ('origami_qc_display_bar', 7)):
+            widget = self.__dict__.get(name)
+            if widget is not None:
+                widget.grid_configure(row=row + int(narrow))
+        selector_sort = getattr(self, "origami_classification_sort_frame", None)
+        if selector_sort is not None:
+            selector_sort.grid_configure(row=2 if compact else 1, column=0 if compact else 3,
+                                         columnspan=9 if compact else 6)
         qc_controls = getattr(self, "origami_qc_display_controls", ())
         qc_bar = getattr(self, "origami_qc_display_bar", None)
         qc_note = getattr(self, "origami_qc_display_note", None)
         if qc_controls and qc_bar is not None:
-            column_count = 2 if compact else 3
+            column_count = 1 if narrow else (2 if compact else 3)
             for column in range(3):
                 qc_bar.columnconfigure(
                     column,
@@ -6511,9 +6643,10 @@ class PaintAnalysisApp(tk.Tk):
                 order_button.grid_configure(row=1 + math.ceil(len(qc_controls) / column_count))
             sort_controls = getattr(self, "origami_barcode_sort_controls", None)
             if sort_controls is not None:
-                sort_controls.grid_configure(row=1 + math.ceil(len(qc_controls) / column_count),
-                                             columnspan=column_count - 1)
-            colormap_row = 2 + math.ceil(len(qc_controls) / column_count)
+                sort_controls.grid_configure(row=1 + math.ceil(len(qc_controls) / column_count) + int(narrow),
+                                             column=0 if narrow else 1,
+                                             columnspan=max(1, column_count - 1))
+            colormap_row = 2 + math.ceil(len(qc_controls) / column_count) + int(narrow)
             for name in ("origami_colormap_label", "origami_colormap_combo"):
                 control = getattr(self, name, None)
                 if control is not None:
@@ -6558,7 +6691,7 @@ class PaintAnalysisApp(tk.Tk):
         self.status_bar.grid(row=2, column=0, sticky="ew", pady=(6, 0))
         self._sync_global_sidebar_visibility()
         if self.origami_sidebar_visible.get():
-            self.origami_sidebar.grid(row=0, column=0, sticky="nsew")
+            self.origami_sidebar.grid(row=0, column=0, columnspan=2 if self.__dict__.get('_origami_workspace_stacked') else 1, sticky="nsew")
             self.origami_sidebar_toggle_button.configure(text="Plot Only")
         self.origami_plot_header.grid(row=0, column=0, sticky="ew", pady=(0, 4))
         self.origami_candidate_bar.grid(row=2, column=0, sticky="ew", pady=(4, 2))
@@ -6828,6 +6961,7 @@ class PaintAnalysisApp(tk.Tk):
         self.render_origami_plot()
 
     def _on_origami_template_result_selection(self, _event: tk.Event | None = None) -> None:
+        self._refresh_filter_statistics()
         name = self.origami_template_result_view.get()
         requested_view = self.origami_plot_option.get()
         if name == "All templates":
@@ -6864,7 +6998,7 @@ class PaintAnalysisApp(tk.Tk):
                 return
             self.origami_pick_result = payload["picks"]
             self.origami_identification_params = dict(payload["params"])
-            overlay_payload = self.origami_multi_template_overlay_results.get(name)
+            overlay_payload = self._origami_display_overlay_cache().get(name)
             if overlay_payload is None:
                 self.origami_result = None
                 self.origami_result_render_settings = None
@@ -6896,6 +7030,24 @@ class PaintAnalysisApp(tk.Tk):
         if name != "All templates" and overlay_payload is None:
             self.after_idle(self._auto_build_active_template_overlay)
 
+    def _boundary_gallery_mode(self):
+        entry = self.origami_multi_template_results.get(self.origami_template_result_view.get(), {})
+        if not self.origami_multi_template_results:
+            entry = dict(picks=self.origami_pick_result, params=self.origami_identification_params or {})
+        return (self.origami_plot_option.get() in ('Individual origami gallery', 'Individual site assignments', 'Selected origami detail')
+                and (any(entry.get('params', {}).get(key, {}).get('enabled')
+                         for key in ('boundary_settings', 'corner_filter_settings'))
+                     or getattr(entry.get('picks'), 'expanded_aligned_regions', None) is not None))
+
+    def _origami_display_overlay_cache(self):
+        if self._boundary_gallery_mode():
+            generation = self.origami_identification_generation
+            if self.__dict__.get('_boundary_gallery_generation') != generation:
+                self._boundary_gallery_generation = generation
+                self._boundary_gallery_overlays = {}
+            return self.__dict__.setdefault('_boundary_gallery_overlays', {})
+        return self.origami_multi_template_overlay_results
+
     def _auto_build_active_template_overlay(self) -> None:
         name = self.origami_template_result_view.get()
         if not self.origami_multi_template_results:
@@ -6908,7 +7060,7 @@ class PaintAnalysisApp(tk.Tk):
                 self.origami_single_overlay_building = True
                 self.overlay_origamis()
             return
-        cached = self.origami_multi_template_overlay_results.get(name)
+        cached = self._origami_display_overlay_cache().get(name)
         if cached is not None:
             if self.origami_result is None or self.origami_result_render_settings is None:
                 self._plot_origami_analysis({**cached, "identification_generation": self.origami_identification_generation})
@@ -6916,7 +7068,7 @@ class PaintAnalysisApp(tk.Tk):
         if (
             (name not in self.origami_multi_template_results and name != "Unclassified")
             or self.origami_pick_result is None
-            or self.origami_pick_result.accepted_count == 0
+            or not selected_classification_has_assignments(self)
         ):
             return
         building = getattr(self, "origami_multi_template_overlays_building", set())
@@ -7510,6 +7662,125 @@ class PaintAnalysisApp(tk.Tk):
         self._remember_file_dialog_dir(path)
         self.status.set(f"Loaded custom alignment template {display_name} with {calibration_note}.")
 
+    def _boundary_grid_bounds(self):
+        results = self.origami_multi_template_results
+        if not results:
+            self.status.set('Load a completed analysis first.')
+            return
+        grids = [origami_grid_points(int(p.get('rows', 8)), int(p.get('columns', 12)),
+            float(p.get('spacing_x_nm', 9.9)), float(p.get('spacing_y_nm', 5.1)), p)
+            for p in (entry['params'] for entry in results.values())]
+        grid = np.concatenate(grids)
+        for key, value in zip(('left', 'right', 'bottom', 'top'),
+                              (grid[:, 0].min(), grid[:, 0].max(), grid[:, 1].min(), grid[:, 1].max())):
+            self.origami_boundary_fields[key].set(f'{value:g}')
+
+    def _toggle_boundary_limit_mode(self, _event=None):
+        count_mode = self.origami_boundary_limit_mode.get() == 'count'
+        self.origami_boundary_widgets['maximum_percent'].configure(state='disabled' if count_mode else 'normal')
+        self.origami_boundary_widgets['maximum_count'].configure(state='normal' if count_mode else 'disabled')
+
+    def _toggle_boundary_grid_bounds(self):
+        automatic = self.origami_boundary_use_grid.get()
+        if automatic:
+            self._boundary_grid_bounds()
+        for key in ('left', 'right', 'bottom', 'top'):
+            self.origami_boundary_widgets[key].configure(state='readonly' if automatic else 'normal')
+
+    def _cancel_classification_update(self):
+        cancel = self.__dict__.get('_classification_update_cancel')
+        if cancel is not None:
+            cancel.set()
+            self.status.set('Cancelling update; the previous analysis will be retained.')
+
+    def _expand_origami_crops(self):
+        from classification_threshold_ui import apply_threshold
+        try:
+            margin = float(self.origami_crop_expansion_nm.get())
+            if not np.isfinite(margin) or margin < 0:
+                raise ValueError
+        except (ValueError, tk.TclError):
+            self.status.set('Extra crop margin must be a finite, nonnegative number of nanometers per side.')
+            return
+        apply_threshold(self, crop_extra_nm=margin)
+
+    def _apply_corner_filter(self):
+        from classification_threshold_ui import apply_threshold
+        try:
+            corner = dict(enabled=self.origami_corner_filter_enabled.get(),
+                          radius_nm=float(self.origami_corner_filter_radius.get()),
+                          minimum=float(self.origami_corner_filter_minimum.get()))
+        except ValueError:
+            self.status.set('Corner radius and minimum localizations must be numbers.')
+            return
+        apply_threshold(self, corner=corner)
+
+    def _refresh_filter_statistics(self):
+        if not hasattr(self, 'origami_filter_statistics'):
+            return
+        from filter_statistics import statistics_text
+        results = self.origami_multi_template_results
+        text = statistics_text(results)
+        selector = getattr(self, 'origami_template_result_view', None)
+        selected = selector.get() if selector is not None else None
+        if selected in results:
+            text = statistics_text(results, selected) + '\n' + text
+        elif selected == 'Unclassified':
+            text = 'Unclassified includes other rejection reasons; design pass counts are shown when a design is selected.\n' + text
+        self.origami_filter_statistics.set(text)
+
+    def _sync_boundary_filter_controls(self):
+        PaintAnalysisApp._refresh_filter_statistics(self)
+        if hasattr(self, 'origami_crop_expansion_nm'):
+            entries = self.origami_multi_template_results
+            if entries:
+                entry = next(iter(entries.values()))
+                applied = entry['params'].get('crop_extra_margin_nm')
+                if applied is None and getattr(entry['picks'], 'expanded_aligned_regions', None) is not None:
+                    applied = entry['picks'].crop_extra_margin_nm
+                self.origami_crop_expansion_nm.set(str(40 if applied is None else applied))
+        if hasattr(self, 'origami_corner_filter_enabled'):
+            entries = self.origami_multi_template_results
+            params = next(iter(entries.values()))['params'] if entries else {}
+            saved = params.get('corner_filter_settings', {})
+            self.origami_corner_filter_enabled.set(saved.get('enabled', False))
+            self.origami_corner_filter_radius.set(str(saved.get('radius_nm', params.get('site_mask_radius_nm', 3))))
+            self.origami_corner_filter_minimum.set(str(saved.get('minimum', params.get('min_site_localizations', 3))))
+        if not hasattr(self, 'origami_boundary_fields'):
+            return
+        entries = self.origami_multi_template_results
+        saved = next(iter(entries.values()))['params'].get('boundary_settings') if entries else None
+        self.origami_boundary_enabled.set(bool(saved and saved['enabled']))
+        self.origami_boundary_limit_mode.set(saved.get('limit_mode', 'percentage') if saved else 'percentage')
+        self.origami_boundary_fields['maximum_count'].set(str(saved.get('maximum_count', 10) if saved else 10))
+        self._toggle_boundary_limit_mode()
+        # Older saved filters were explicitly entered rectangles; preserve them.
+        self.origami_boundary_use_grid.set(saved.get('use_grid_bounds', False) if saved else True)
+        if saved:
+            for key, value in zip(('left', 'right', 'bottom', 'top'), saved['bounds']):
+                self.origami_boundary_fields[key].set(str(value))
+            for key in ('padding', 'maximum_percent'):
+                self.origami_boundary_fields[key].set(str(saved[key]))
+        self._toggle_boundary_grid_bounds()
+
+    def _apply_boundary_filter(self):
+        from classification_threshold_ui import apply_threshold
+        try:
+            if self.origami_boundary_use_grid.get():
+                self._boundary_grid_bounds()
+            mode = self.origami_boundary_limit_mode.get()
+            inactive = 'maximum_percent' if mode == 'count' else 'maximum_count'
+            fields = {key: float(var.get()) for key, var in self.origami_boundary_fields.items() if key != inactive}
+            fields[inactive] = 10
+            boundary = dict(bounds=[fields[key] for key in ('left', 'right', 'bottom', 'top')],
+                padding=fields['padding'], maximum_percent=fields['maximum_percent'],
+                limit_mode=mode, maximum_count=fields['maximum_count'],
+                enabled=self.origami_boundary_enabled.get(), use_grid_bounds=self.origami_boundary_use_grid.get())
+        except ValueError:
+            self.status.set('Boundary coordinates, padding, and the active outside limit must be numbers.')
+            return
+        apply_threshold(self, boundary=boundary)
+
     def _apply_classification_on_threshold(self) -> None:
         from classification_threshold_ui import apply_threshold
         apply_threshold(self)
@@ -7913,6 +8184,10 @@ class PaintAnalysisApp(tk.Tk):
         composite = self.__dict__.get("origami_composite_window")
         if composite is not None and composite.prevent_close_during_session_io():
             return
+        update_cancel = self.__dict__.pop('_classification_update_cancel', None)
+        if update_cancel is not None:
+            update_cancel.set()
+            self.analysis_io_busy = False
         if self.__dict__.get("analysis_io_busy"):
             messagebox.showinfo("Analysis file in progress", "Wait for saving or loading to finish before closing.")
             return
@@ -9178,6 +9453,9 @@ class PaintAnalysisApp(tk.Tk):
             precomputed_candidates=precomputed_candidates,
             candidate_image_cache=candidate_image_cache,
         )
+        from crop_expansion import expand_picks
+        picks = expand_picks(picks, 40., progress=lambda text: progress_callback(99., text) if progress_callback else None)
+        params['crop_extra_margin_nm'] = 40.
         if int(params.get("_inspection_stage", 5)) in {3, 4}:
             return PaintAnalysisApp._apply_origami_alignment_filters(picks, params)
         return picks
@@ -9713,6 +9991,7 @@ class PaintAnalysisApp(tk.Tk):
                     picks = self._apply_origami_acceptance_filters(
                         picks, template_params
                     )
+            template_params['crop_extra_margin_nm'] = float(getattr(picks, 'crop_extra_margin_nm', 0))
             template_results.append(
                 {"name": str(template["name"]), "picks": picks, "params": template_params}
             )
@@ -11561,6 +11840,13 @@ class PaintAnalysisApp(tk.Tk):
         if picks is None:
             messagebox.showinfo("Origami not identified", "Click Identify Origami and inspect the colored outlines first.")
             return
+        gallery_selection = None
+        if self._boundary_gallery_mode():
+            from boundary_filter import gallery_mask
+            gallery_selection = (gallery_mask(self.origami_multi_template_results, selected_name)
+                                 if selected_payload is not None else picks.accepted_mask.copy())
+            from crop_expansion import inspection_regions
+            picks = replace(picks, accepted_mask=gallery_selection, aligned_regions=inspection_regions(picks))
         if picks.accepted_count == 0:
             messagebox.showinfo(
                 "No accepted origami",
@@ -11624,6 +11910,10 @@ class PaintAnalysisApp(tk.Tk):
                 "Overlay pixel size must be greater than zero; padding and blur cannot be negative.",
             )
             return
+        if gallery_selection is not None:
+            params['overlay_padding_nm'] = max(params['overlay_padding_nm'],
+                float(identification_params.get('rectangle_margin_nm', 0)) + float(getattr(picks, 'crop_extra_margin_nm', 0)))
+        params['boundary_gallery_mask'] = gallery_selection
         accepted_regions = [region.copy() for region in picks.accepted_aligned_regions]
         accepted_centers = np.asarray(
             [np.median(region, axis=0) for region, accepted in zip(picks.regions, picks.accepted_mask) if bool(accepted)],
@@ -11731,6 +12021,8 @@ class PaintAnalysisApp(tk.Tk):
             symmetrize_180=bool(params.get("symmetrize_180", True)),
             progress_callback=self._worker_status,
         )
+        if params.get('boundary_gallery_mask') is not None:
+            result._boundary_gallery_mask = params['boundary_gallery_mask']
         return "origami", {
             "result": result,
             "source": params["source_label"],
@@ -13833,6 +14125,54 @@ class PaintAnalysisApp(tk.Tk):
         self.status.set(f"Loaded {len(points):,} source points. "
             f"{(self.origami_source_render_result or {}).get('preview_note', '')} "
             "Tune identification settings, then click Identify Origami.")
+
+    def _layout_origami_workspace(self, event):
+        stacked = event.width < 1050
+        if self.__dict__.get('_origami_workspace_stacked') == stacked:
+            return
+        self._origami_workspace_stacked = stacked
+        self.origami_sidebar.configure(height=800 if stacked else 1)
+        if self.origami_sidebar.winfo_manager() == 'grid':
+            self.origami_sidebar.grid_configure(row=0, column=0, columnspan=2 if stacked else 1)
+        self.origami_plot_area.grid_configure(row=1 if stacked else 0,
+                                             column=0 if stacked else 1, columnspan=2 if stacked else 1)
+
+    def _apply_origami_plot_height(self):
+        from scrollable_plot import parse_plot_height
+        try:
+            height = parse_plot_height(self.origami_plot_height_input.get())
+        except ValueError as exc:
+            self.status.set(str(exc))
+            return
+        self.origami_plot_height.set('auto' if height is None else str(height))
+        self.origami_plot_height_input.set(self.origami_plot_height.get())
+        self._resize_scrollable_origami_plot()
+        self.status.set('Classification plot height: ' + ('automatic.' if height is None else f'{height:,} pixels.'))
+
+    def _resize_scrollable_origami_plot(self, _event=None):
+        from scrollable_plot import minimum_plot_size, parse_plot_height
+        scroll = self.__dict__.get('origami_page_scroll')
+        if scroll is None:
+            return
+        size = minimum_plot_size(self.origami_plot_option.get(),
+                                 self.origami_gallery_tile_hitboxes, self.origami_figure.axes,
+                                 available_width=max(1, self.origami_plot_area.winfo_width()-12))
+        try:
+            height = parse_plot_height(self.origami_plot_height.get())
+        except ValueError:
+            height = None
+        if height is not None:
+            size = (size[0], height)
+        signature = (size, height is not None)
+        if signature != self.__dict__.get('_origami_requested_plot_size'):
+            self._origami_requested_plot_size = signature
+            def resize():
+                if self._origami_requested_plot_size != signature:
+                    return
+                self.origami_canvas.get_tk_widget().configure(width=1, height=size[1])
+                self.origami_plot_area.rowconfigure(1, minsize=size[1], weight=1 if height is None else 0)
+                scroll._resize()
+            self.after_idle(resize)
 
     def _on_origami_source_draw(self, event: Any) -> None:
         """Refresh source resolution after the axes reach their displayed size."""
@@ -16353,7 +16693,13 @@ class PaintAnalysisApp(tk.Tk):
         if result_template is None:
             self.origami_single_overlay_building = False
         if result_template in self.origami_multi_template_results or result_template == "Unclassified":
-            self.origami_multi_template_overlay_results[str(result_template)] = dict(payload)
+            if hasattr(result, '_boundary_gallery_mask'):
+                if self.__dict__.get('_boundary_gallery_generation') != self.origami_identification_generation:
+                    self._boundary_gallery_generation = self.origami_identification_generation
+                    self._boundary_gallery_overlays = {}
+                self.__dict__.setdefault('_boundary_gallery_overlays', {})[str(result_template)] = dict(payload)
+            else:
+                self.origami_multi_template_overlay_results[str(result_template)] = dict(payload)
             getattr(self, "origami_multi_template_overlays_building", set()).discard(result_template)
             if self.origami_template_result_view.get() != result_template:
                 if (self.origami_template_result_view.get() == "All templates"
@@ -16756,6 +17102,13 @@ class PaintAnalysisApp(tk.Tk):
 
     def render_origami_plot(self) -> None:
         option = self.origami_plot_option.get()
+        gallery_view = self._boundary_gallery_mode()
+        if ((self.origami_template_result_view.get() in self.origami_multi_template_results
+                or not self.origami_multi_template_results)
+                and self.origami_result is not None
+                and hasattr(self.origami_result, '_boundary_gallery_mask') != gallery_view):
+            self.origami_result = None
+            self.origami_result_render_settings = None
         self.origami_match_panel_combo.state(["disabled"])
         if (option == "Aligned density" and self.origami_template_result_view.get() == "All templates"
                 and self.origami_multi_template_results):
@@ -16801,7 +17154,8 @@ class PaintAnalysisApp(tk.Tk):
             name = self.origami_template_result_view.get()
             active_picks = self.__dict__.get("origami_pick_result")
             if ((name in self.origami_multi_template_results or name == "Unclassified")
-                    and active_picks is not None and active_picks.accepted_count == 0):
+                    and active_picks is not None and active_picks.accepted_count == 0
+                    and not selected_classification_has_assignments(self)):
                 self.origami_figure.clear()
                 if option == 'Aligned density' and self.__dict__.get('origami_image_manifest'):
                     self.origami_figure.set_layout_engine('constrained')
@@ -18106,10 +18460,38 @@ class PaintAnalysisApp(tk.Tk):
                     axis.add_collection(LineCollection(boundaries, colors="#22d3ee", linewidths=0.7, linestyles="dashed", zorder=6.1))
 
     def _draw_gallery_display_overlays(self, axis, result, index, grid, transform) -> None:
+        boundary = (self.origami_identification_params or {}).get('boundary_settings')
+        if boundary and boundary.get('enabled'):
+            left, right, bottom, top = boundary['bounds']
+            pad = boundary['padding']
+            points = transform(np.array([[left-pad, bottom-pad], [right+pad, bottom-pad],
+                [right+pad, top+pad], [left-pad, top+pad], [left-pad, bottom-pad]]))
+            axis.plot(points[:, 0], points[:, 1], color='cyan', linewidth=.8)
         """Apply QC display switches to one gallery tile in its own coordinates."""
         def enabled(name):
             toggle = self.__dict__.get(name)
             return toggle is not None and bool(toggle.get())
+
+        if enabled('origami_show_corner_diagnostics'):
+            saved = saved_gallery_classification(self, result, index)
+            if saved is not None:
+                corner_params, candidate, _ = saved
+                settings = corner_params.get('corner_filter_settings', {})
+                if settings.get('enabled'):
+                    sites = corner_params.get('corner_filter_sites', ())
+                    counts = corner_params['corner_filter_counts'][candidate]
+                    angles = np.linspace(0, 2*np.pi, 40)
+                    ring = settings['radius_nm'] * np.column_stack((np.cos(angles), np.sin(angles)))
+                    for number, (site, count) in enumerate(zip(sites, counts), start=1):
+                        outline = transform(np.asarray(site) + ring)
+                        passed = count >= settings['minimum']
+                        color = '#22c55e' if passed else '#ef4444'
+                        axis.plot(outline[:, 0], outline[:, 1], linewidth=.8, zorder=19, color=color)
+                        position = transform(np.asarray(site)[None, :])[0]
+                        axis.annotate(f"{count}/{settings['minimum']}",
+                                      position, xytext=(2, 2), textcoords='offset points', color=color,
+                                      fontsize=4, zorder=22, clip_on=True,
+                                      bbox=dict(facecolor='black', alpha=.75, edgecolor='none'))
 
         if not any(enabled(name) for name in (
             "origami_show_theoretical_overlay", "origami_show_dark_overlay", "origami_show_alignment_overlay", "origami_show_detected_sites_overlay",
@@ -18223,6 +18605,7 @@ class PaintAnalysisApp(tk.Tk):
             self.origami_gallery_tile_hitboxes.append(
                 (float(x0), float(x0 + tile_width), float(y0), float(y0 + tile_height), int(result_index))
             )
+            self._draw_boundary_gallery_border(axis, result, int(result_index), x0, y0, tile_width, tile_height)
             saved = saved_gallery_classification(self, result, int(result_index))
             decision_text = ("\n" + saved[2]) if saved is not None and self.origami_show_text_statistics.get() else ""
             if saved is not None and (self.origami_identification_params or {}).get("_unclassified_display"):
@@ -18299,8 +18682,9 @@ class PaintAnalysisApp(tk.Tk):
         tile_width = max(1, int(np.ceil(width_nm / preview_pixel_nm)))
         tile_height = max(1, int(np.ceil(height_nm / preview_pixel_nm)))
         count = result.origami_count if item_count is None else max(1, int(item_count))
-        columns = max(1, int(np.ceil(np.sqrt(count * tile_height / tile_width))))
-        rows = int(np.ceil(count / columns))
+        page_size = self.__dict__.get('origami_gallery_page_size')
+        slots = max(count, int(page_size.get()) if page_size is not None else count)
+        rows = columns = max(1, int(np.ceil(np.sqrt(slots))))
         return width_nm, height_nm, preview_pixel_nm, tile_width, tile_height, columns, rows, 3 * resolution
 
     def _plot_individual_origami_clusters(
@@ -18377,6 +18761,7 @@ class PaintAnalysisApp(tk.Tk):
             self.origami_gallery_tile_hitboxes.append(
                 (float(x0), float(x0 + tile_width), float(y0), float(y0 + tile_height), int(result_index))
             )
+            self._draw_boundary_gallery_border(axis, result, int(result_index), x0, y0, tile_width, tile_height)
             tile = np.zeros((tile_height, tile_width, 3), dtype=float)
             detected_group_indices = {
                 group_index
@@ -18955,6 +19340,9 @@ class PaintAnalysisApp(tk.Tk):
 
     def _capture_origami_analysis(self):
         state = {key: getattr(self, key) for key in ANALYSIS_STATE_FIELDS if key in self.__dict__}
+        if hasattr(state.get('origami_result'), '_boundary_gallery_mask'):
+            state['origami_result'] = None
+            state['origami_result_render_settings'] = None
         settings = {key: value.get() for key, value in vars(self).items()
                     if isinstance(value, tk.Variable)
                     and (key.startswith("origami_") or key in ANALYSIS_GLOBAL_SETTINGS)
@@ -19002,6 +19390,8 @@ class PaintAnalysisApp(tk.Tk):
 
     def _install_origami_analysis(self, payload, *, render=True):
         record_diagnostic("analysis_install_started")
+        self.__dict__.pop("_boundary_gallery_generation", None)
+        self.__dict__.pop("_boundary_gallery_overlays", None)
         self.__dict__.pop("_origami_saved_classifications", None)
         # Validate the complete decoded archive before replacing the current session.
         self._validate_origami_analysis(payload)
@@ -19062,6 +19452,7 @@ class PaintAnalysisApp(tk.Tk):
         # control settings can be stale (especially in completed tiled snapshots).
         from threshold_sweep import original_on_thresholds
         saved_thresholds = set(original_on_thresholds(self.origami_multi_template_results).values())
+        self._sync_boundary_filter_controls()
         if len(saved_thresholds) == 1 and None not in saved_thresholds:
             self.origami_min_site_localizations.set(next(iter(saved_thresholds)))
         elif not self.origami_multi_template_results:

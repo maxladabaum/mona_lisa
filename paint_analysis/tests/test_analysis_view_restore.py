@@ -5,6 +5,7 @@ import ast, types, tkinter as tk
 from unittest.mock import Mock, call
 import numpy as np
 from matplotlib.figure import Figure
+from matplotlib.colors import to_rgba
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 import paint_analysis_gui as gui
 
@@ -534,3 +535,82 @@ def test_loaded_threshold_comes_from_result_parameters_not_stale_controls():
     for name, entry in live.origami_multi_template_results.items():
         np.testing.assert_array_equal(restored.origami_multi_template_results[name]['picks'].accepted_mask,
                                       entry['picks'].accepted_mask)
+
+
+@pytest.mark.parametrize('filter_kind', ['boundary', 'corner'])
+@pytest.mark.parametrize('all_failed', [False, True])
+def test_boundary_rejected_gallery_is_separate_from_accepted_density(all_failed, filter_kind):
+    a = populate(app())
+    originals = {}
+    for name, entry in a.origami_multi_template_results.items():
+        original = entry['picks'].accepted_mask.copy()
+        originals[name] = original
+        passed = np.zeros(len(original), bool) if all_failed else np.arange(len(original)) % 2 == 0
+        entry['params'].update(boundary_settings=dict(enabled=True, bounds=[-60, 60, -20, 20], padding=5),
+            boundary_passed=passed, boundary_base_qc=np.ones(len(original), bool),
+            classification_exact_digital_match=original)
+        if filter_kind == 'corner':
+            entry['params'].pop('boundary_settings')
+            entry['params'].update(corner_filter_settings=dict(enabled=True, radius_nm=3, minimum=3),
+                corner_filter_passed=passed, corner_filter_counts=np.where(passed[:, None], 3, 0))
+        entry['picks'].accepted_mask = original & passed
+    a.origami_multi_template_overlay_results = {}
+    a.origami_show_boundary_filter.set(True)
+    a.origami_show_corner_diagnostics.set(True)
+    a.origami_template_result_view.set('A')
+    a.origami_plot_option.set('Individual origami gallery')
+    a._on_origami_template_result_selection()
+    a._auto_build_active_template_overlay()
+    assert a.origami_result.origami_count == int(originals['A'].sum())
+    assert hasattr(a.origami_result, '_boundary_gallery_mask')
+    assert 'A' not in a.origami_multi_template_overlay_results
+    assert a._capture_origami_analysis()['state']['origami_result'] is None
+    colors = [patch.get_edgecolor() for axis in a.origami_figure.axes for patch in axis.patches]
+    if filter_kind == 'boundary':
+        assert to_rgba('#ef4444') in colors
+    else:
+        assert to_rgba('#ef4444') not in colors
+    a.origami_plot_option.set('Aligned density')
+    a.render_origami_plot()
+    assert not hasattr(a.origami_result, '_boundary_gallery_mask')
+    if all_failed:
+        assert a.origami_result is None
+    else:
+        assert a.origami_result.origami_count == int(a.origami_multi_template_results['A']['picks'].accepted_mask.sum())
+
+
+@pytest.mark.parametrize('view', ['Individual origami gallery', 'Individual site assignments'])
+def test_corner_diagnostics_checkbox_refreshes_gallery(view):
+    a = populate(app())
+    from corner_filter import filter_results
+    # A high count requirement leaves the design visible but marks every tile failed.
+    a.origami_multi_template_results = filter_results(a.origami_multi_template_results, 1, 10000)
+    from threshold_sweep import sweep_thresholds
+    from threshold_application import prepare_classification
+    results = a.origami_multi_template_results
+    a.origami_multi_template_results = prepare_classification(sweep_thresholds(results, 3, 3), 0, results)['results']
+    a.origami_template_result_view.set('A')
+    a.origami_plot_option.set(view)
+    a._on_origami_template_result_selection()
+    a._auto_build_active_template_overlay()
+    def labels():
+        return [text.get_text() for axis in a.origami_figure.axes for text in axis.texts]
+    assert not any('/10000' in text for text in labels())
+    a.origami_show_corner_diagnostics.set(True)
+    a._toggle_origami_corner_diagnostics()
+    assert any('/10000' in text for text in labels())
+    assert not a.origami_multi_template_results['A']['picks'].accepted_mask.any()
+    a.origami_show_corner_diagnostics.set(False)
+    a._toggle_origami_corner_diagnostics()
+    assert not any('/10000' in text for text in labels())
+
+
+def test_plot_height_setting_survives_analysis_restore():
+    live = populate(app())
+    live.origami_plot_height.set('1200')
+    live.origami_plot_height_input.set('1200')
+    payload = live._capture_origami_analysis()
+    restored = app()
+    restored._install_origami_analysis(payload, render=False)
+    assert restored.origami_plot_height.get() == '1200'
+    assert restored.origami_plot_height_input.get() == '1200'

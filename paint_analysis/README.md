@@ -1444,6 +1444,35 @@ use each file's threshold field or open an individual file for a sweep.
 
 ### ON-threshold sweep with fixed alignment
 
+Classification also provides **Aligned origami boundary filter — all designs**.
+Check **Use full grid bounds** to automatically use the full template grid,
+including image and barcode regions. Uncheck it to edit Left/Right X and
+Bottom/Top Y manually in aligned nanometers. Automatic bounds are refreshed
+when applying; the choice is saved with the filter. **Padding nm** expands all four sides. Enable the filter, set
+**Max outside %**, and click **Apply boundary filter**. A candidate is excluded
+when the fraction of its raw saved aligned localizations outside this rectangle
+exceeds that percentage. Points exactly on the boundary count as inside; empty
+or invalid crops fail. The cyan gallery outline shows the padded rectangle.
+This uses the entire saved candidate crop, not the reconstructed image region;
+localizations outside the saved crop are not available for this test.
+
+Enable **Show boundary filter**, directly below **Show digital-group ON/OFF**,
+to color gallery image borders green for boundary pass and red for boundary
+fail. The display uses saved candidate IDs and the last applied boundary filter;
+editing the filter fields does not change the colors until applied. Candidates
+rejected only by the boundary filter remain in their assigned design galleries,
+but do not contribute to accepted counts, aggregate densities, or reconstruction.
+They are also available under **Unclassified**, where a green border means another
+classification condition failed. No border is drawn when the
+boundary filter has not been applied or is disabled.
+
+Applying updates all designs at the current ON threshold without refitting.
+Threshold changes and sweeps preserve this QC gate. Uncheck Enable and apply
+again to restore the previous QC eligibility, without restoring candidates
+rejected by other gates. Save Analysis preserves the boundary and measurements.
+Build the reconstruction again to use the updated classifications; a separately
+loaded reconstruction file must be refreshed from the updated analysis.
+
 On loading a completed analysis, Classification restores the ON threshold from
 the saved classification result parameters when all templates share one value.
 These parameters take precedence over stale saved controls. Loading preserves
@@ -2710,3 +2739,75 @@ integrated weights, overlap, missing-data masks, transforms, and direct numerica
 parity with the picklist's Gaussian renderer and display encoding.
 Experimental fully ON/OFF control validation remains necessary before interpreting
 intermediate fractions as accurately detected molecular occupancy.
+
+### Corner support on completed analyses
+
+Below the boundary filter in Classification, enable **Require corner support**,
+set **Site radius (nm)** and **Min locs / corner site**, then click
+**Apply corner support filter**. Every outer alignment mark must meet the count
+minimum, using the same corner geometry as the original corner-support gate.
+The initial settings come from the saved analysis. This checks saved aligned
+localizations without refitting or changing the barcode ON threshold.
+
+The boundary and corner filters combine independently. Disable a filter and
+apply it to remove only that filter. Original alignment and other QC rejections
+remain in effect. Save Analysis preserves the applied settings and decisions.
+
+Enable **Show corner support diagnostics** for green/red circles and PASS/FAIL
+counts at each corner inside the gallery image. The outer green/red border
+represents only the boundary filter. Rejected candidates remain in
+their design gallery but do not contribute to accepted densities or reconstruction.
+
+The boundary filter's limit selector chooses **percentage** or **count**.
+Only the selected limit is active: percentage compares the fraction of the
+candidate's localizations outside the padded rectangle; count compares their
+absolute number. A count limit must be a nonnegative integer. For example,
+**Max outside count = 5** accepts up to five outside localizations and rejects
+six or more. Saved analyses retain the mode; older analyses use percentage.
+
+A filter statistics summary below the two filters reports pass counts and
+percentages across all designs. Its common denominator is uniquely assigned
+origami before boundary/corner filtering, retaining other QC and duplicate/halo
+exclusions. With both filters active it also reports passing both, passing only
+each filter, and failing both. Disabled filters are labeled off. The summary
+updates after applying filters or the ON threshold and when loading an analysis.
+
+The entire Classification page now uses vertical scrolling only. Controls wrap and gallery grids fit the available width. Controls, plots, navigation, and toolbar scroll together. Gallery layout follows the selected square panel count (9 = 3×3, 64 = 8×8),
+including empty slots on the last page; other plot types keep
+a minimum size, including space for subplot grids. Use the mouse wheel to scroll vertically. Matplotlib's toolbar still provides pan
+and zoom. Corner diagnostics use compact count/minimum labels beside colored
+corner circles to reduce obstruction.
+
+When a design is selected in Classification, its filter summary appears above
+the all-design totals and updates when the selection changes. The selected-design
+counts cover every gallery page for that design, including boundary/corner
+rejections retained for inspection, using the same pre-filter denominator.
+
+**Plot view height (px)** beside the Classification sort controls sets the plot
+height for every Classification view. Enter a positive whole number and click
+**Apply height** (or press Enter). Enter **auto** to restore automatic sizing.
+This controls the plot itself, excluding the controls and toolbar, and retains
+vertical page scrolling. Save Analysis preserves the setting.
+
+### Wider saved inspection crops
+
+New analyses save an additional **40 nm on every side** of each fitted crop for
+inspection. For a full completed analysis, set **Extra crop margin (nm/side)** and click **Apply crop margin**
+beside the boundary-filter controls. Decimal values are supported; 0 restores
+the original inspection crop. The expansion is relative to the original
+crop; applying it again does not accumulate margin. It uses saved candidate
+points, so it cannot recover localizations outside those original candidates.
+
+Galleries and the boundary/corner filters use the enlarged inspection crops;
+active filters are recalculated when expansion is applied. Fitted poses,
+original barcode measurements, and the reconstruction signal regions are
+preserved. Reconstruction still respects the updated acceptance decisions.
+Use Save Analysis to retain the expanded inspection crops and filter results.
+
+Gallery rows and columns remain equal regardless of window width or tile aspect ratio.
+
+Crop expansion reuses equal candidate points and fitted poses across designs,
+even when a completed-analysis file contains separate copies of their arrays.
+Progress shows the current design/total and unique expanded crop count. Use
+**Cancel update** beside the expansion button to stop before installing changes;
+the previous analysis remains intact.

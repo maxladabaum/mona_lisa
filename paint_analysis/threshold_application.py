@@ -113,6 +113,8 @@ def install_classification(app, prepared):
     for entry in results.values():
         entry['params']['identification_generation'] = app.origami_identification_generation
     app.origami_multi_template_results = results
+    if hasattr(app, '_sync_boundary_filter_controls'):
+        app._sync_boundary_filter_controls()
     app.origami_multi_template_counts = prepared['counts']
     app.origami_multi_template_unclassified_centers_nm = prepared['unclassified_centers']
     app.origami_multi_template_unclassified_count = len(prepared['unclassified_centers'])
@@ -147,3 +149,20 @@ def install_classification(app, prepared):
     app.status.set(f"Applied ON threshold {threshold_text(prepared['threshold'])}: "
                    f"{sum(prepared['counts'].values()):,} assigned. Classification plots use the new calls. "
                    'Save Analysis to keep this classification.')
+    boundary = next(iter(results.values()))['params'].get('boundary_settings')
+    if boundary and boundary['enabled']:
+        params = next(iter(results.values()))['params']
+        failed = int(np.count_nonzero(~np.asarray(params['boundary_passed'], bool)))
+        limit = (f"{boundary['maximum_count']:g} localizations" if boundary.get('limit_mode') == 'count'
+                 else f"{boundary['maximum_percent']:g}%")
+        app.status.set(app.status.get() + f' Boundary filter: {failed:,} candidate crops outside tolerance; '
+                       f'maximum {limit} outside the padded rectangle.')
+    params = next(iter(results.values()))['params']
+    corner = params.get('corner_filter_settings', {})
+    if corner.get('enabled'):
+        failed = int(np.count_nonzero(~np.asarray(params['corner_filter_passed'], bool)))
+        app.status.set(app.status.get() + f' Corner support: {failed:,} candidate crops failed; '
+                       f"minimum {corner['minimum']} locs per corner within {corner['radius_nm']:g} nm.")
+    crop_extra = float(next(iter(results.values()))['params'].get('crop_extra_margin_nm', 0))
+    if crop_extra:
+        app.status.set(app.status.get() + f' Inspection crops: +{crop_extra:g} nm per side from saved candidate points; poses and barcode measurements unchanged.')
