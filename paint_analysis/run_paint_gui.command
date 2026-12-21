@@ -28,7 +28,7 @@ if [ ! -x "$VENV_DIR/bin/python" ]; then
 fi
 
 echo "Installing or updating required packages..."
-if ! "$VENV_DIR/bin/python" -m pip install --upgrade pip || ! "$VENV_DIR/bin/python" -m pip install -r requirements.txt; then
+if ! "$VENV_DIR/bin/python" -m pip install --upgrade pip || ! "$VENV_DIR/bin/python" -m pip install -r app/requirements.txt; then
     echo "Failed to install dependencies."
     read -r "?Press Return to close..."
     exit 1
@@ -36,7 +36,7 @@ fi
 
 echo "Starting PAINT analysis GUI..."
 GUI_EXIT_STATUS=0
-"$VENV_DIR/bin/python" -X faulthandler paint_analysis_gui.py || GUI_EXIT_STATUS=$?
+"$VENV_DIR/bin/python" -X faulthandler app/paint_analysis_gui.py || GUI_EXIT_STATUS=$?
 if [ "$GUI_EXIT_STATUS" -ne 0 ]; then
     echo "PAINT analysis exited unexpectedly (status $GUI_EXIT_STATUS)."
     echo "Status 137 indicates the process was killed; on macOS this can result from memory/swap pressure."

@@ -46,8 +46,8 @@ PAINT uses NumPy, SciPy, pandas, h5py, Matplotlib, PyYAML, tifffile, scikit-lear
 | Platform | PAINT Analysis | Picklist Generator |
 | --- | --- | --- |
 | macOS | Double-click [`paint_analysis/run_paint_gui.command`](paint_analysis/run_paint_gui.command). | Double-click [`picklist_generator/launch.command`](picklist_generator/launch.command). |
-| Windows | Double-click [`paint_analysis/run_paint.bat`](paint_analysis/run_paint.bat); `run_paint_gui.bat` is an alias. | Double-click [`picklist_generator/launch.bat`](picklist_generator/launch.bat). |
-| Linux | Use the manual installation below. | Run `bash picklist_generator/launch.sh` from the repository root. |
+| Windows | Double-click [`paint_analysis/run_paint.cmd`](paint_analysis/run_paint.cmd); `run_paint_gui.cmd` is an alias. | Double-click [`picklist_generator/launch.cmd`](picklist_generator/launch.cmd). |
+| Linux | Use the manual installation below. | Run `bash picklist_generator/app/launch.sh` from the repository root. |
 
 If a macOS launcher needs executable permission, run this once from the repository root:
 
@@ -72,8 +72,8 @@ These commands start in the repository root. Keep separate environments so depen
 cd paint_analysis
 python3 -m venv "$HOME/.venvs/mona-lisa-paint"
 source "$HOME/.venvs/mona-lisa-paint/bin/activate"
-python -m pip install -r requirements.txt
-python paint_analysis_gui.py
+python -m pip install -r app/requirements.txt
+python app/paint_analysis_gui.py
 ```
 
 **macOS/Linux — picklists, in a new terminal:**
@@ -82,8 +82,8 @@ python paint_analysis_gui.py
 cd picklist_generator
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt
-python picklist_app.py
+python -m pip install -r app/requirements.txt
+python app/picklist_app.py
 ```
 
 **Windows PowerShell — PAINT:**
@@ -91,8 +91,8 @@ python picklist_app.py
 ```powershell
 cd paint_analysis
 py -3.12 -m venv "$env:LOCALAPPDATA\MonaLisaPaintManual\venv"
-& "$env:LOCALAPPDATA\MonaLisaPaintManual\venv\Scripts\python.exe" -m pip install -r requirements.txt
-& "$env:LOCALAPPDATA\MonaLisaPaintManual\venv\Scripts\python.exe" paint_analysis_gui.py
+& "$env:LOCALAPPDATA\MonaLisaPaintManual\venv\Scripts\python.exe" -m pip install -r app/requirements.txt
+& "$env:LOCALAPPDATA\MonaLisaPaintManual\venv\Scripts\python.exe" app/paint_analysis_gui.py
 ```
 
 **Windows PowerShell — picklists, in a new terminal:**
@@ -100,8 +100,8 @@ py -3.12 -m venv "$env:LOCALAPPDATA\MonaLisaPaintManual\venv"
 ```powershell
 cd picklist_generator
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe picklist_app.py
+.\.venv\Scripts\python.exe -m pip install -r app/requirements.txt
+.\.venv\Scripts\python.exe app/picklist_app.py
 ```
 
 On Linux, install your distribution's Tkinter package, commonly `python3-tk`, if `python3 -m tkinter` fails. The desktop applications need a graphical session.
@@ -267,6 +267,14 @@ For faster revisits:
 
 ### Binary occupancy reconstruction
 
+For the pooled ADC parameter sweeps, open **ADC Characterization…** from the
+digital-pixel controls or reconstruction workspace and load the sweep's
+`storage_manifest.json`. It provides input–output curves, particle-count sampling,
+spatial error/coverage maps, isolated-site response matrices, pattern-density
+comparisons, and barcode/analog-threshold sensitivity. Optional calibration uses
+held-out preparations; exports include numerical tables, particle matrices,
+settings, and PDF/SVG/PNG figures. See the [ADC workflow and interpretation](paint_analysis/app/README.md#adc-characterization).
+
 **Binary Occupancy (New)** measures an ON/OFF observation for each analog site of each accepted origami, then aggregates molecular votes. **Compare Both** shows it beside the localization overlay. Both modes reuse the same saved decoding and poses.
 
 1. Load a full RGB batch manifest with physical analog-site identifiers and pixel assignments. A codebook alone is insufficient. The current implementation supports the full 12-column/8-row design, including a reduced active analog canvas.
@@ -302,7 +310,7 @@ The normal classification backend is optimized CPU. Set `PAINT_CLASSIFICATION_CO
 | `gpu` | Require CUDA for GPU-eligible operations; report failure instead of silently falling back. |
 | `reference` | Original numerical paths for comparison. |
 
-CUDA acceleration requires a compatible NVIDIA GPU; it does not use Apple GPUs. Eligible operations include large detection maps, digital-group/distance batches, and overlay filtering; pose selection remains on CPU. Optional dependencies are in `paint_analysis/requirements-gpu.txt`. Windows GPU/reference launchers use an isolated `.gpu-venv` and `.gpu-state`; see the [acceleration guide](paint_analysis/README.md#optional-classification-acceleration).
+CUDA acceleration requires a compatible NVIDIA GPU; it does not use Apple GPUs. Eligible operations include large detection maps, digital-group/distance batches, and overlay filtering; pose selection remains on CPU. Optional dependencies are in `paint_analysis/app/requirements-gpu.txt`. Windows GPU/reference launchers use an isolated `.gpu-venv` and `.gpu-state`; see the [acceleration guide](paint_analysis/app/README.md#optional-classification-acceleration).
 
 `PAINT_CLASSIFICATION_LOG` can point to a JSONL timing/worker-diagnostics file. The application also writes local crash diagnostics under its state directory's `diagnostics/`: `latest.json`, `events.jsonl`, sampled `stacks.txt`, fatal tracebacks, and previous-run copies. These record paths, actions, and diagnostic metadata; they are not uploaded. Preserve them with the checkpoint folder when investigating an interrupted run.
 
@@ -327,7 +335,7 @@ Each selected site retains its percentage. Changing the percentage picker affect
 
 **Low-concentration and biotin panels:** LowConc PAINT R1 uses the R1 replacement layout with its own stock/source definition. Its D-Biotin panel uses the eight additions at `Book_Ref_20uM[8]`, P17–P24; selecting the same biotin target in another panel is a clash. Source CSVs and displayed stocks determine transfers, so confirm them against the loaded laboratory plates.
 
-**miRNA:** independent miR-21, miR-141, miR-155, miR-210, and miR-223 panels, Smart common locks, and previous row-B panels preserve explicit selections when you switch views. No target locks are automatically selected. A Smart common lock overlapping an R1 selection upgrades to the combined lock+R1 staple, marks the R1 site **via lock**, and produces one combined transfer using the lock's settings. Deselecting either component restores the corresponding standalone behavior. Other clashes remain errors. The [miRNA reference](picklist_generator/README.md#independent-mirna-panels) lists physical mappings and source variants.
+**miRNA:** independent miR-21, miR-141, miR-155, miR-210, and miR-223 panels, Smart common locks, and previous row-B panels preserve explicit selections when you switch views. No target locks are automatically selected. A Smart common lock overlapping an R1 selection upgrades to the combined lock+R1 staple, marks the R1 site **via lock**, and produces one combined transfer using the lock's settings. Deselecting either component restores the corresponding standalone behavior. Other clashes remain errors. The [miRNA reference](picklist_generator/app/README.md#independent-mirna-panels) lists physical mappings and source variants.
 
 ### Transfer calculations and mixing recipes
 
@@ -474,7 +482,7 @@ The toolkit includes:
 - Exactly representable synthetic benchmarks, repeat/restart reports, parameter/assignment exports, and validation against known generated cases.
 - Separate CLI tools for reversible GF(2) digital mappings, flexible bulk digital-writing schedules, and reversible-encoding/bulk-writing comparisons.
 
-Run the CLI from `picklist_generator` in its Python environment:
+Run the CLI from `picklist_generator/app` in its Python environment:
 
 ```sh
 python -m pip install -r split_pool_encoding/requirements.txt
@@ -485,7 +493,7 @@ python -m split_pool_encoding.digital_affine --demo --output split_pool_encoding
 python -m split_pool_encoding.digital_bulk --demo --search --output split_pool_encoding/results/my_bulk_demo
 ```
 
-Choose new output directories for separate experiments. The main imported targets are headerless CSV or NumPy matrices. `--quick` is a smoke-test budget, not evidence of global optimality. Detailed model/configuration/export instructions, including the reversible bulk tool, are in the [research manual](picklist_generator/split_pool_encoding/README.md).
+Choose new output directories for separate experiments. The main imported targets are headerless CSV or NumPy matrices. `--quick` is a smoke-test budget, not evidence of global optimality. Detailed model/configuration/export instructions, including the reversible bulk tool, are in the [research manual](picklist_generator/app/split_pool_encoding/README.md).
 
 Research transfer estimates and logical branch diagrams are not instrument-ready picklists. The models do not fully specify washing, recovery, carryover, pooling/resplitting volumes, or calibrated incorporation kinetics. A successful numerical fit or digital round trip does not by itself demonstrate a practical synthesis protocol.
 
@@ -495,17 +503,17 @@ Research transfer estimates and logical branch diagrams are not instrument-ready
 | --- | --- |
 | Localization `.csv`, `.h5`, `.hdf5` + YAML | Experimental inputs. Retain original data and calibration metadata. |
 | Template PNG + same-name JSON | Calibrated alignment/class patterns. Preserve metadata and physical-site definitions. |
-| Logical-bit schema JSON | Shared group definitions for PAINT Step 3 and template editing. Example: [`logical_bit_schema.example.json`](picklist_generator/logical_bit_schema.example.json). |
-| RGB barcode schema JSON | Encoding/fiducial mapping. Examples: [`barcode_schema.example.json`](picklist_generator/barcode_schema.example.json), [`barcode_schema.fiducials.example.json`](picklist_generator/barcode_schema.fiducials.example.json). |
+| Logical-bit schema JSON | Shared group definitions for PAINT Step 3 and template editing. Example: [`logical_bit_schema.example.json`](picklist_generator/app/logical_bit_schema.example.json). |
+| RGB barcode schema JSON | Encoding/fiducial mapping. Examples: [`barcode_schema.example.json`](picklist_generator/app/barcode_schema.example.json), [`barcode_schema.fiducials.example.json`](picklist_generator/app/barcode_schema.fiducials.example.json). |
 | `image_manifest.json` | Full image design/reconstruction mapping. Retain it with the saved image batch. |
 | `.paintanalysis` | Portable saved analysis with embedded source and results. Tiled `run.paintanalysis` also needs its tile folder for completed tile results. |
 | `.paintrecon` | Compact reconstruction-only session with fixed extraction region and embedded manifest. |
 | PAINT application state directory | Private environment, recent paths, development cache, and diagnostics; relocated by `PAINT_ANALYSIS_HOME`. |
 | `.analysis-cache`, `.combined-cache` | Disk-backed analysis/aggregation arrays. Do not remove while in use. |
-| `picklist_generator/config.json` | Local manual/RGB settings and recent/pending output information. |
-| `destination_plate_state.json` | Destination-well usage and labels. |
-| `storage_state.json` | Stored named runs and metadata. |
-| `barcode_registry.json` | Experiment-scoped barcode reservations and release history. |
+| `picklist_generator/app/config.json` | Local manual/RGB settings and recent/pending output information. |
+| `picklist_generator/app/destination_plate_state.json` | Destination-well usage and labels. |
+| `picklist_generator/app/storage_state.json` | Stored named runs and metadata. |
+| `picklist_generator/app/barcode_registry.json` | Experiment-scoped barcode reservations and release history. |
 | `picklist_generator/generated_output/` | Default output root; configurable. Individual saves generally create timestamped folders, while combined storage exports use the root directly. |
 
 Picklist CSV columns are `Source Plate Name`, `Source Plate Type`, `Source Well`, `Sample Comments`, `Destination Plate Name`, `Destination Well`, and `Transfer Volume` (**nL**). Mixing recipes report reagent volumes in **µL**. Source inventories map logical replacement keys to actual source wells; do not substitute a logical key for a physical address.
@@ -524,7 +532,7 @@ Back up the local picklist JSON state along with exported experiments if you nee
 | Symptom | What to check |
 | --- | --- |
 | Launcher fails or window never opens | Run from a terminal to see the error. Check Python version, `python -m tkinter`, and install that app's requirements into the interpreter actually used by its launcher. |
-| Picklist reports missing SciPy after an update | Reinstall `requirements.txt` in `picklist_generator/.venv`; the launcher checks only a subset of dependencies before deciding to install. |
+| Picklist reports missing SciPy after an update | Reinstall `app/requirements.txt` in `picklist_generator/.venv`; the launcher checks only a subset of dependencies before deciding to install. |
 | Unexpected physical scale | Check YAML `Pixelsize`, source coordinate units, and template calibration. The localization fallback is 130 nm/pixel. |
 | Drift-file rejection | Confirm the same acquisition/frame numbering, required frame coverage, and supported coordinate units. |
 | Too few or merged candidates | Inspect Step 1 density/components, density cutoff, recovery/Signal gap distance, minimum point count, and fiducial geometry before changing later classification thresholds. |
@@ -546,42 +554,30 @@ Back up the local picklist JSON state along with exported experiments if you nee
 mona_lisa/
 ├── README.md
 ├── paint_analysis/
-│   ├── paint_analysis_gui.py       # Desktop entry point
-│   ├── origami_analysis.py         # Detection, alignment, site evidence, classification
-│   ├── origami_composite.py        # Localization-density reconstruction
-│   ├── binary_occupancy.py         # Molecular site votes and quantitative summaries
-│   ├── occupancy_rendering.py      # Gaussian rendering of measured occupancy
-│   ├── analysis_session.py         # Saved analyses
-│   ├── composite_session.py        # Compact reconstruction sessions
-│   ├── tile_checkpoint.py          # Recovery/checkpoint support
-│   ├── tiled_aggregation.py        # Disk-backed combined results
-│   ├── requirements.txt
-│   └── tests/
+│   ├── run_paint_gui.command       # macOS launcher
+│   ├── run_paint*.cmd              # Windows launchers
+│   └── app/                       # Python modules, requirements, manual, notebook, tests
 └── picklist_generator/
-    ├── picklist_app.py             # Desktop entry point and manual workflows
-    ├── picklist_core.py            # Transfers and mixing calculations
-    ├── rgb_image_view.py           # Image workflow and design inspection
-    ├── image_encoding.py           # Image layouts and design assignments
-    ├── template_generator.py       # Calibrated templates and group schemas
-    ├── barcode_registry.py         # Pool-scoped code reservations
-    ├── gaussian_*.py               # Image prediction and optimization
-    ├── split_pool_encoding/        # Research package and CLI
+    ├── launch.command             # macOS launcher
+    ├── launch.cmd                 # Windows launcher
+    ├── app/                       # Code, requirements, manual, settings, tests, Linux launcher
+    │   ├── split_pool_encoding/    # Research package and CLI
+    │   └── scripts/               # Inventory utilities
     ├── replacement_sheets/         # Source inventories and replacement maps
-    ├── requirements.txt
-    └── tests/
+    └── generated_output/          # Exported designs and picklists
 ```
 
-Run tests separately in each application's environment and directory; modules use local imports, so a single root-level test invocation is not the documented workflow.
+Run tests separately in each application's environment and `app/` directory; modules use local imports, so a single root-level test invocation is not the documented workflow.
 
 ```sh
-# In paint_analysis, with its environment active:
+# In paint_analysis/app, with its environment active:
 python -m pip install pytest
 python -m pytest tests -q
 python benchmark_classification.py --modes reference cpu auto --output .gpu-results/cpu-benchmark.json
 ```
 
 ```sh
-# In picklist_generator, with its environment active:
+# In picklist_generator/app, with its environment active:
 python -m pip install pytest
 python -m pytest tests -q
 python -m pytest split_pool_encoding/tests -q
@@ -591,10 +587,10 @@ PAINT's synthetic benchmark compares numerical paths and stage timings without e
 
 ## Detailed references
 
-- [PAINT Analysis manual](paint_analysis/README.md): detailed controls, algorithms, saved sessions, tiled recovery, QC, reconstruction, and occupancy exports.
-- [Picklist Generator manual](picklist_generator/README.md): source maps, recipe behavior, encoding families, simulations, reports, and registry operations.
-- [Split–pool encoding manual](picklist_generator/split_pool_encoding/README.md): model definitions, configuration, CLI tools, datasets, physical recipe models, and limits.
-- [Split–pool technical report](picklist_generator/split_pool_encoding/technical_report.md): benchmark interpretation and mathematical context.
+- [PAINT Analysis manual](paint_analysis/app/README.md): detailed controls, algorithms, saved sessions, tiled recovery, QC, reconstruction, and occupancy exports.
+- [Picklist Generator manual](picklist_generator/app/README.md): source maps, recipe behavior, encoding families, simulations, reports, and registry operations.
+- [Split–pool encoding manual](picklist_generator/app/split_pool_encoding/README.md): model definitions, configuration, CLI tools, datasets, physical recipe models, and limits.
+- [Split–pool technical report](picklist_generator/app/split_pool_encoding/technical_report.md): benchmark interpretation and mathematical context.
 - [Interleaved base plate and biotin loading map](picklist_generator/replacement_sheets/book_base_20uM_interleaved.README.md): physical inventory and logical replacement mapping.
 
 The detailed manuals include historical feature notes; current UI labels, loaded calibration, and saved experiment manifests determine the settings for a particular run.

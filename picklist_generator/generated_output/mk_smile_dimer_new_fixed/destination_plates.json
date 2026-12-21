@@ -1,0 +1,16 @@
+{
+  "destination_plates": [
+    {
+      "destination_plate_name": "Destination[1]",
+      "destination_plate_size": 96,
+      "picklist": "picklist_combined.csv",
+      "run_names": [
+        "book1_8bio",
+        "book1_4bio",
+        "book2_8bio",
+        "book2_4bio"
+      ],
+      "well_count": 4
+    }
+  ]
+}

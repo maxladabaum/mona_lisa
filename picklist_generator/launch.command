@@ -24,7 +24,7 @@ if ! .venv/bin/python -c "import tkinter" >/dev/null 2>&1; then
 fi
 
 if ! .venv/bin/python -c "from PIL import Image; import numpy; import matplotlib" >/dev/null 2>&1; then
-  .venv/bin/python -m pip install -r requirements.txt
+  .venv/bin/python -m pip install -r app/requirements.txt
 fi
 
-exec .venv/bin/python picklist_app.py
+exec .venv/bin/python app/picklist_app.py

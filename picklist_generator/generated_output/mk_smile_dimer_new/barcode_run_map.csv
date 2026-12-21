@@ -1,0 +1,5 @@
+Run ID,Run name,Barcode,Barcode bits,Experiment / pool,Destination plate,Destination well,Transfer volume (nL),Transfer volume (uL),Picklist file,Mixing recipe file
+5a8ba3aa9cd04b36a51b768631cf7c83,book1_8bio,,,,Destination[1],A01,5950.0,5.95,picklist_combined.csv,mixing_recipes/mixing_recipe_01_book1_8bio.csv
+17ed705352e342939f359813c9005bd4,book1_4bio,,,,Destination[1],A02,5950.0,5.95,picklist_combined.csv,mixing_recipes/mixing_recipe_02_book1_4bio.csv
+e4f2899ded884e339fcbaf40fa5dad61,book2_8bio,,,,Destination[1],A03,5950.0,5.95,picklist_combined.csv,mixing_recipes/mixing_recipe_03_book2_8bio.csv
+3ae9ec3b50e846cabfbdad3b70439e1f,book2_4bio,,,,Destination[1],A04,5950.0,5.95,picklist_combined.csv,mixing_recipes/mixing_recipe_04_book2_4bio.csv
