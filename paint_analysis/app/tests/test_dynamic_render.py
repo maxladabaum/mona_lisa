@@ -2477,6 +2477,8 @@ class DynamicRenderTests(unittest.TestCase):
         app.dynamic_render_request_id = 7
         app.active_notebook_tab = FILTERED_MAP_TAB
         app.filtered_map_locs = ["filtered-localizations"]
+        app.map_color_mode = FakeVariable("Frame")
+        app.frame_colormap = FakeVariable("turbo")
         app.filtered_map_render_context = {
             "map_source": "Corrected map",
             "source_label": "corrected",

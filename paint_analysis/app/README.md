@@ -705,6 +705,24 @@ dynamic zoom rendering remains enabled; the next zoom or pan resumes automatic
 sizing. The toolbar Home button restores the full acquisition field, even after
 a viewport-only rerender.
 
+To inspect motion over the acquisition, set **Render Settings → Raw/corrected
+color by → Frame**. The active raw or corrected map refreshes immediately;
+the corresponding Render button also applies the selection. Each localization
+is drawn as a point colored by its original `frame` value, with an acquisition
+frame colorbar. **Frame colormap** offers turbo (default), viridis, plasma,
+cividis, and coolwarm. Frame colors use the full localization table's minimum
+and maximum finite frame numbers and stay fixed during zooming and panning.
+No frames are averaged together, and no localizations are subsampled. Points
+can cover one another where they overlap; zoom in to inspect individual sites.
+Large full-field point displays can be slower than density maps.
+
+Frame mode supports ROI selection and the plot toolbar's image export. The raw
+map's cyan localization preview is suppressed so it does not cover frame colors;
+the ROI rectangle remains visible. Density contrast, render pixel size, and blur
+do not affect frame-colored points. Linked and filtered maps retain their density
+display. Select **Density** to return to the usual Picasso rendering. This is a
+display option only: it does not change localization coordinates or drift correction.
+
 `Min density` and `Max density` define which localization density per rendered
 super-resolution pixel maps to the low and high ends of the colormap. Enable
 `Auto density (histogram)` to derive robust contrast limits from a histogram of

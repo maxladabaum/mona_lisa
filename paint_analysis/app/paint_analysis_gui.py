@@ -36,6 +36,7 @@ from matplotlib import image as matplotlib_image
 import numpy as np
 import pandas as pd
 import localization_csv
+from frame_rendering import render_frame_map, draw_frame_map
 from roi_csv import write_roi_csv_rows
 from session_cache import remove_legacy_session_caches, analysis_cache_parent
 from restart_cache import (cache_status, write_restart_cache, read_restart_cache,
@@ -220,7 +221,8 @@ ANALYSIS_STATE_FIELDS = (
 )
 ANALYSIS_GLOBAL_SETTINGS = ("pixel_size_nm", "exposure_ms", "link_radius_nm", "max_gap_frames",
                             "linking_source", "linking_scope", "render_disp_px_nm",
-                            "render_blur_method", "render_min_blur_width")
+                            "render_blur_method", "render_min_blur_width",
+                            "map_color_mode", "frame_colormap")
 
 
 def independent_origami_pipeline_params(params: dict[str, Any]) -> dict[str, Any]:
@@ -3993,6 +3995,8 @@ class PaintAnalysisApp(tk.Tk):
             "write", lambda *_: setattr(self, "_parallel_saved_tile_loading_enabled",
                                         bool(self.parallel_saved_tile_loading.get())))
         self.render_blur_method = tk.StringVar(value="smooth")
+        self.map_color_mode = tk.StringVar(value="Density")
+        self.frame_colormap = tk.StringVar(value="turbo")
         self.min_blur_width = tk.DoubleVar(value=1.0)
         self.auto_density_contrast = tk.BooleanVar(value=True)
         self.auto_density_multiplier = tk.DoubleVar(value=1.0)
@@ -4381,9 +4385,21 @@ class PaintAnalysisApp(tk.Tk):
         self._number_row(render_box, 5, "Min density", self.render_min_density)
         self._number_row(render_box, 6, "Max density", self.render_max_density)
         ttk.Checkbutton(render_box, text="Dynamic zoom rendering (minimum 1 nm/pixel)", variable=self.dynamic_zoom_render).grid(row=7, column=0, columnspan=2, sticky="w", pady=(6, 0))
-        ttk.Button(render_box, text="Render Raw Map", command=self.show_raw_map).grid(row=8, column=0, columnspan=2, sticky="ew", pady=(8, 0))
-        ttk.Button(render_box, text="Render Corrected Map", command=self.show_current_map).grid(row=9, column=0, columnspan=2, sticky="ew", pady=(6, 0))
-        ttk.Button(render_box, text="Render Linked Map", command=self.color_by_links).grid(row=10, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        ttk.Label(render_box, text="Raw/corrected color by").grid(row=8, column=0, sticky="w", pady=3)
+        color_mode = ttk.Combobox(render_box, textvariable=self.map_color_mode,
+                                 state="readonly", values=("Density", "Frame"), width=12)
+        color_mode.grid(row=8, column=1, sticky="ew", padx=(8, 0), pady=3)
+        color_mode.bind("<<ComboboxSelected>>", self._on_map_color_changed)
+        WidgetTooltip(color_mode, "Frame draws each localization colored by its acquisition frame. "
+                      "The color scale stays fixed while zooming. Density and blur controls apply only to Density mode.")
+        ttk.Label(render_box, text="Frame colormap").grid(row=9, column=0, sticky="w", pady=3)
+        frame_cmap = ttk.Combobox(render_box, textvariable=self.frame_colormap, state="readonly",
+                                 values=("turbo", "viridis", "plasma", "cividis", "coolwarm"), width=12)
+        frame_cmap.grid(row=9, column=1, sticky="ew", padx=(8, 0), pady=3)
+        frame_cmap.bind("<<ComboboxSelected>>", self._on_map_color_changed)
+        ttk.Button(render_box, text="Render Raw Map", command=self.show_raw_map).grid(row=10, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        ttk.Button(render_box, text="Render Corrected Map", command=self.show_current_map).grid(row=11, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        ttk.Button(render_box, text="Render Linked Map", command=self.color_by_links).grid(row=12, column=0, columnspan=2, sticky="ew", pady=(6, 0))
 
         linking_box = ttk.LabelFrame(sidebar, text="Linking Settings", padding=10)
         linking_box.grid(row=6, column=0, sticky="ew", pady=(0, 10))
@@ -7541,6 +7557,9 @@ class PaintAnalysisApp(tk.Tk):
         info = self.loaded.info
         blur_method = self.render_blur_method.get()
         min_blur_width = float(self.min_blur_width.get())
+        color_mode = self.map_color_mode.get()
+        frame_cmap = self.frame_colormap.get()
+        use_frames = color_mode == "Frame" and target_kind in {"raw_map", "map_only"}
         self.dynamic_render_running = True
         self.dynamic_render_pending = False
         self.status.set(
@@ -7555,14 +7574,13 @@ class PaintAnalysisApp(tk.Tk):
                     if target_kind == "filtered_map"
                     else render_picasso_map
                 )
-                rendered = renderer(
-                    locs,
-                    info,
-                    render_pixel_nm,
-                    blur_method,
-                    min_blur_width,
-                    viewport,
-                )
+                if use_frames:
+                    rendered = render_frame_map(locs, info, render_pixel_nm, blur_method,
+                                                min_blur_width, viewport, colormap=frame_cmap)
+                else:
+                    rendered = renderer(
+                        locs, info, render_pixel_nm, blur_method, min_blur_width, viewport,
+                    )
                 result = {"map": rendered, **extra} if target_kind == "filtered_map" else rendered
                 if target_kind != "filtered_map":
                     result.update(extra)
@@ -8414,6 +8432,14 @@ class PaintAnalysisApp(tk.Tk):
             selected_index=selected_index, selection_context=selection_context,
         ))
 
+    def _on_map_color_changed(self, _event=None) -> None:
+        self._cancel_dynamic_render_for_manual_request()
+        tab = self._current_notebook_tab_index()
+        if self.loaded is not None and tab == RAW_MAP_TAB:
+            self.show_raw_map()
+        elif self.corrected_locs is not None and tab == CORRECTED_MAP_TAB:
+            self.show_current_map()
+
     def show_current_map(self, manual_pixel_override: bool = True) -> None:
         if self.corrected_locs is None:
             messagebox.showinfo("No corrected map", "Apply drift correction first.")
@@ -8426,7 +8452,10 @@ class PaintAnalysisApp(tk.Tk):
             self.render_viewport_nm,
             allow_dynamic=not manual_pixel_override,
         )
-        estimate = self._estimate_render_shape(self.render_viewport_nm, render_px_nm)
+        color_mode = self.map_color_mode.get()
+        frame_cmap = self.frame_colormap.get()
+        estimate = (self._estimate_render_shape(self.render_viewport_nm, render_px_nm)
+                    if color_mode == "Density" else None)
         if estimate is not None:
             width_px, height_px, total_px = estimate
             if total_px > MAX_RENDER_PIXELS:
@@ -8442,7 +8471,8 @@ class PaintAnalysisApp(tk.Tk):
                 return
         self._clear_map_before_render()
         self.status.set(f"Rendering corrected map at {render_px_nm:.3g} nm/pixel...")
-        self._run_worker(lambda: self._render_current_corrected_worker(render_px_nm))
+        self._run_worker(lambda: self._render_current_corrected_worker(
+            render_px_nm, color_mode=color_mode, frame_colormap=frame_cmap))
 
     def show_raw_map(self, auto_fit: bool = False) -> None:
         if self.loaded is None:
@@ -8457,7 +8487,10 @@ class PaintAnalysisApp(tk.Tk):
             self.raw_render_viewport_nm,
             allow_dynamic=not manual_pixel_override,
         )
-        estimate = self._estimate_render_shape(self.raw_render_viewport_nm, render_px_nm)
+        color_mode = self.map_color_mode.get()
+        frame_cmap = self.frame_colormap.get()
+        estimate = (self._estimate_render_shape(self.raw_render_viewport_nm, render_px_nm)
+                    if color_mode == "Density" else None)
         if estimate is not None:
             width_px, height_px, total_px = estimate
             if total_px > MAX_RENDER_PIXELS:
@@ -8484,7 +8517,8 @@ class PaintAnalysisApp(tk.Tk):
         else:
             self.status.set("Rendering raw uncorrected map...")
         self._clear_raw_map_before_render()
-        self._run_worker(lambda: self._render_raw_worker(render_px_nm))
+        self._run_worker(lambda: self._render_raw_worker(
+            render_px_nm, color_mode=color_mode, frame_colormap=frame_cmap))
 
     def select_whole_image_roi(self) -> None:
         bounds = self._full_map_viewport_nm()
@@ -12097,29 +12131,35 @@ class PaintAnalysisApp(tk.Tk):
             "source_path": loaded.path,
         }
 
-    def _render_current_corrected_worker(self, disp_px_size_nm: float | None = None) -> tuple[str, Any]:
+    def _render_current_corrected_worker(self, disp_px_size_nm: float | None = None,
+                                         *, color_mode="Density", frame_colormap="turbo") -> tuple[str, Any]:
         assert self.loaded is not None
         assert self.corrected_locs is not None
-        map_result = render_picasso_map(
+        renderer = render_frame_map if color_mode == "Frame" else render_picasso_map
+        map_result = renderer(
             self.corrected_locs,
             self.loaded.info,
             float(disp_px_size_nm if disp_px_size_nm is not None else self.render_disp_px_nm.get()),
             self.render_blur_method.get(),
             float(self.min_blur_width.get()),
             self.render_viewport_nm,
+            **({"colormap": frame_colormap} if color_mode == "Frame" else {}),
         )
         map_result["source_path"] = self.loaded.path
         return "map_only", map_result
 
-    def _render_raw_worker(self, disp_px_size_nm: float | None = None) -> tuple[str, Any]:
+    def _render_raw_worker(self, disp_px_size_nm: float | None = None,
+                           *, color_mode="Density", frame_colormap="turbo") -> tuple[str, Any]:
         assert self.loaded is not None
-        map_result = render_picasso_map(
+        renderer = render_frame_map if color_mode == "Frame" else render_picasso_map
+        map_result = renderer(
             self.loaded.locs,
             self.loaded.info,
             float(disp_px_size_nm if disp_px_size_nm is not None else self.render_disp_px_nm.get()),
             self.render_blur_method.get(),
             float(self.min_blur_width.get()),
             self.raw_render_viewport_nm,
+            **({"colormap": frame_colormap} if color_mode == "Frame" else {}),
         )
         map_result["source_path"] = self.loaded.path
         return "raw_map", map_result
@@ -13531,21 +13571,34 @@ class PaintAnalysisApp(tk.Tk):
     def _plot_raw_map(self, result: dict[str, Any]) -> None:
         if self.loaded is None or result.get("source_path") != self.loaded.path:
             return
+        frame_mode = result.get("color_mode") == "Frame"
+        if result.get("color_mode", "Density") != self.map_color_mode.get():
+            return
+        if frame_mode and result["frame_colormap"] != self.frame_colormap.get():
+            return
         self.suspend_map_limit_sync = True
         try:
             self._remove_raw_map_colorbar()
             self._remove_raw_roi_highlight()
             self.raw_map_axis.clear()
-            image = np.asarray(result["image"], dtype=float)
-            self.map_density_images[RAW_MAP_TAB] = image
-            display_image, density_limits = self._scale_map_density(image)
-            im = self.raw_map_axis.imshow(display_image, extent=result["extent"], origin="lower", cmap="magma", interpolation="nearest", aspect="equal", vmin=0.0, vmax=1.0)
+            self.raw_map_color_mode = result.get("color_mode", "Density")
+            if frame_mode:
+                self.map_density_images.pop(RAW_MAP_TAB, None)
+                im = draw_frame_map(self.raw_map_axis, result)
+                colorbar_label = "Acquisition frame (early → late)"
+            else:
+                image = np.asarray(result["image"], dtype=float)
+                self.map_density_images[RAW_MAP_TAB] = image
+                display_image, density_limits = self._scale_map_density(image)
+                im = self.raw_map_axis.imshow(display_image, extent=result["extent"], origin="lower", cmap="magma", interpolation="nearest", aspect="equal", vmin=0.0, vmax=1.0)
+                colorbar_label = f"density contrast ({density_limits[0]:.3g}-{density_limits[1]:.3g} locs/render px)"
             self.raw_map_colorbar = self._add_fixed_colorbar(
                 self.raw_map_figure,
                 im,
-                f"density contrast ({density_limits[0]:.3g}-{density_limits[1]:.3g} locs/render px)",
+                colorbar_label,
             )
-            self.raw_map_axis.set_title("Raw uncorrected Picasso render map")
+            self.raw_map_axis.set_title("Raw localizations colored by frame" if frame_mode
+                                        else "Raw uncorrected Picasso render map")
             self.raw_map_axis.set_xlabel("x position (nm)")
             self.raw_map_axis.set_ylabel("y position (nm)")
             self.raw_map_axis.grid(False)
@@ -13558,6 +13611,10 @@ class PaintAnalysisApp(tk.Tk):
         self._apply_shared_map_limits(self.raw_map_axis, self.raw_map_canvas)
         self.raw_map_canvas.draw_idle()
         self.notebook.select(RAW_MAP_TAB)
+        if frame_mode:
+            self.status.set(f"Rendered {result['n_rendered']:,} raw localizations colored by acquisition frame. "
+                            "Frame colors use the full table's range; zoom and drag to select an ROI.")
+            return
         self.status.set(
             f"Rendered raw map with {result['n_rendered']:,} uncorrected localizations at "
             f"{float(result['disp_px_size_nm']):.3g} nm/pixel. "
@@ -13567,21 +13624,33 @@ class PaintAnalysisApp(tk.Tk):
     def _plot_map(self, result: dict[str, Any]) -> None:
         if self.loaded is None or result.get("source_path") != self.loaded.path:
             return
+        frame_mode = result.get("color_mode") == "Frame"
+        if result.get("color_mode", "Density") != self.map_color_mode.get():
+            return
+        if frame_mode and result["frame_colormap"] != self.frame_colormap.get():
+            return
         self.current_values = None
         self.suspend_map_limit_sync = True
         try:
             self._remove_map_colorbar()
             self.map_axis.clear()
-            image = np.asarray(result["image"], dtype=float)
-            self.map_density_images[CORRECTED_MAP_TAB] = image
-            display_image, density_limits = self._scale_map_density(image)
-            im = self.map_axis.imshow(display_image, extent=result["extent"], origin="lower", cmap="magma", interpolation="nearest", aspect="equal", vmin=0.0, vmax=1.0)
+            if frame_mode:
+                self.map_density_images.pop(CORRECTED_MAP_TAB, None)
+                im = draw_frame_map(self.map_axis, result)
+                colorbar_label = "Acquisition frame (early → late)"
+            else:
+                image = np.asarray(result["image"], dtype=float)
+                self.map_density_images[CORRECTED_MAP_TAB] = image
+                display_image, density_limits = self._scale_map_density(image)
+                im = self.map_axis.imshow(display_image, extent=result["extent"], origin="lower", cmap="magma", interpolation="nearest", aspect="equal", vmin=0.0, vmax=1.0)
+                colorbar_label = f"density contrast ({density_limits[0]:.3g}-{density_limits[1]:.3g} locs/render px)"
             self.map_colorbar = self._add_fixed_colorbar(
                 self.map_figure,
                 im,
-                f"density contrast ({density_limits[0]:.3g}-{density_limits[1]:.3g} locs/render px)",
+                colorbar_label,
             )
-            self.map_axis.set_title(f"Picasso render map\n{self.correction_label}")
+            title = "Localizations colored by frame" if frame_mode else "Picasso render map"
+            self.map_axis.set_title(f"{title}\n{self.correction_label}")
             self.map_axis.set_xlabel("x position (nm)")
             self.map_axis.set_ylabel("y position (nm)")
             self.map_axis.grid(False)
@@ -13595,6 +13664,10 @@ class PaintAnalysisApp(tk.Tk):
         self._apply_shared_map_limits(self.map_axis, self.map_canvas)
         self.map_canvas.draw_idle()
         self.notebook.select(CORRECTED_MAP_TAB)
+        if frame_mode:
+            self.status.set(f"Rendered {result['n_rendered']:,} corrected localizations colored by acquisition frame. "
+                            "Frame colors use the full table's range; zoom and drag to select an ROI.")
+            return
         action = "Restored cached map for" if result.get("restored_from_cache") else "Rendered"
         self.status.set(
             f"{action} {result['n_rendered']:,} corrected localizations at "
@@ -19169,6 +19242,10 @@ class PaintAnalysisApp(tk.Tk):
 
     def _highlight_raw_roi_locs(self) -> int:
         self._remove_raw_roi_highlight()
+        if self.__dict__.get("raw_map_color_mode", "Density") == "Frame":
+            # A solid cyan preview would conceal the acquisition-frame colors.
+            self.raw_map_canvas.draw_idle()
+            return 0
         if self.loaded is None or self.corrected_locs is None or self.roi_nm is None:
             self.raw_map_canvas.draw_idle()
             return 0
