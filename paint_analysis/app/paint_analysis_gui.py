@@ -36,7 +36,8 @@ from matplotlib import image as matplotlib_image
 import numpy as np
 import pandas as pd
 import localization_csv
-from frame_rendering import render_frame_map, draw_frame_map
+from frame_rendering import render_frame_map, draw_frame_map, frame_display_rgb
+from map_rendering import render_picasso_map
 from roi_csv import write_roi_csv_rows
 from session_cache import remove_legacy_session_caches, analysis_cache_parent
 from restart_cache import (cache_status, write_restart_cache, read_restart_cache,
@@ -3075,54 +3076,6 @@ def apply_filtered_drift_correction(
     return corrected, drift, f"{label}; estimated from {len(selected_index):,}/{len(locs):,} filtered localizations"
 
 
-def render_picasso_map(
-    locs: pd.DataFrame,
-    info: list[dict[str, Any]],
-    disp_px_size_nm: float,
-    blur_method: str,
-    min_blur_width: float,
-    viewport_nm: tuple[float, float, float, float] | None = None,
-) -> dict[str, Any]:
-    from picasso import render
-
-    blur = None if blur_method == "none" else blur_method
-    pixelsize = float(info[0]["Pixelsize"])
-    if viewport_nm is None:
-        viewport = None
-        extent = (0.0, float(info[0]["Width"]) * pixelsize, 0.0, float(info[0]["Height"]) * pixelsize)
-    else:
-        x0_nm, x1_nm, y0_nm, y1_nm = viewport_nm
-        x_min_nm = max(0.0, min(x0_nm, x1_nm))
-        x_max_nm = min(float(info[0]["Width"]) * pixelsize, max(x0_nm, x1_nm))
-        y_min_nm = max(0.0, min(y0_nm, y1_nm))
-        y_max_nm = min(float(info[0]["Height"]) * pixelsize, max(y0_nm, y1_nm))
-        if x_max_nm <= x_min_nm or y_max_nm <= y_min_nm:
-            viewport = None
-            extent = (0.0, float(info[0]["Width"]) * pixelsize, 0.0, float(info[0]["Height"]) * pixelsize)
-        else:
-            viewport = ((y_min_nm / pixelsize, x_min_nm / pixelsize), (y_max_nm / pixelsize, x_max_nm / pixelsize))
-            extent = (x_min_nm, x_max_nm, y_min_nm, y_max_nm)
-
-    n_rendered, image = render.render(
-        locs,
-        info,
-        viewport=viewport,
-        blur_method=blur,
-        min_blur_width=float(min_blur_width),
-        disp_px_size=float(disp_px_size_nm),
-    )
-    return {
-        "result_type": "map",
-        "image": np.asarray(image, dtype=float),
-        "extent": extent,
-        "viewport_nm": viewport_nm,
-        "n_rendered": int(n_rendered),
-        "disp_px_size_nm": float(disp_px_size_nm),
-        "blur_method": blur_method,
-        "min_blur_width": float(min_blur_width),
-    }
-
-
 def render_fast_density_map(
     locs: pd.DataFrame,
     info: list[dict[str, Any]],
@@ -3964,6 +3917,7 @@ class PaintAnalysisApp(tk.Tk):
         self.load_progress_hide_id: str | None = None
         self.density_refresh_after_id: str | None = None
         self.map_density_images: dict[int, np.ndarray] = {}
+        self.map_frame_artists: dict[int, tuple[Any, np.ndarray, np.ndarray]] = {}
         self.dynamic_render_request_id = 0
         self.dynamic_render_running = False
         self.dynamic_render_pending = False
@@ -4385,13 +4339,15 @@ class PaintAnalysisApp(tk.Tk):
         self._number_row(render_box, 5, "Min density", self.render_min_density)
         self._number_row(render_box, 6, "Max density", self.render_max_density)
         ttk.Checkbutton(render_box, text="Dynamic zoom rendering (minimum 1 nm/pixel)", variable=self.dynamic_zoom_render).grid(row=7, column=0, columnspan=2, sticky="w", pady=(6, 0))
-        ttk.Label(render_box, text="Raw/corrected color by").grid(row=8, column=0, sticky="w", pady=3)
+        ttk.Label(render_box, text="Map color by").grid(row=8, column=0, sticky="w", pady=3)
         color_mode = ttk.Combobox(render_box, textvariable=self.map_color_mode,
                                  state="readonly", values=("Density", "Frame"), width=12)
         color_mode.grid(row=8, column=1, sticky="ew", padx=(8, 0), pady=3)
         color_mode.bind("<<ComboboxSelected>>", self._on_map_color_changed)
-        WidgetTooltip(color_mode, "Frame draws each localization colored by its acquisition frame. "
-                      "The color scale stays fixed while zooming. Density and blur controls apply only to Density mode.")
+        WidgetTooltip(color_mode, "Applies to Raw, Corrected, and Linked maps. "
+                      "Frame uses the same render pixels, blur, and density contrast as Density mode. "
+                      "Each localization contributes its acquisition-frame color; overlapping colors blend. "
+                      "Linked events use their start frame. The frame color scale stays fixed while zooming.")
         ttk.Label(render_box, text="Frame colormap").grid(row=9, column=0, sticky="w", pady=3)
         frame_cmap = ttk.Combobox(render_box, textvariable=self.frame_colormap, state="readonly",
                                  values=("turbo", "viridis", "plasma", "cividis", "coolwarm"), width=12)
@@ -4966,7 +4922,7 @@ class PaintAnalysisApp(tk.Tk):
 
         coarse_group = workflow_group(identify_form, 0, "1 · Coarse candidate detection")
         detection_template_group = ttk.Frame(coarse_group)
-        detection_template_group.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
+        detection_template_group.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 6))
         detection_template_group.columnconfigure(0, weight=1)
         ttk.Button(
             detection_template_group,
@@ -4996,17 +4952,17 @@ class PaintAnalysisApp(tk.Tk):
             text="Choose a calibrated fiducial image shared by all origami, including empty-center designs. Calibration is read from the image metadata. Step 2 reuses this template to refine alignment.",
             wraplength=245,
         ).grid(row=3, column=0, sticky="w", pady=(2, 2))
-        setting_row(coarse_group, 1, "Pick bin (nm)", self.origami_pick_bin_nm, "Coarse density-map bin size in nanometres.")
-        setting_row(coarse_group, 2, "Minimum density", self.origami_min_density_contrast, "Normalized coarse-density threshold used to seed candidate regions.")
+        setting_row(coarse_group, 2, "Pick bin (nm)", self.origami_pick_bin_nm, "Coarse density-map bin size in nanometres.")
+        setting_row(coarse_group, 3, "Minimum density", self.origami_min_density_contrast, "Normalized coarse-density threshold used to seed candidate regions.")
         setting_row(
             coarse_group,
-            3,
+            4,
             "Connect distance (nm)",
             self.origami_connect_distance_nm,
             "Radius used to recover localizations around bright bins. Signal gap controls joining across empty interiors.",
         )
         self.origami_signal_gap_entry = setting_row(
-            coarse_group, 4, "Signal gap (nm)", self.origami_signal_gap_nm,
+            coarse_group, 5, "Signal gap (nm)", self.origami_signal_gap_nm,
             "Used only without a shared alignment template. Maximum distance between supported bins to join, at least Connect distance. "
             "Increase to span an empty interior; larger values can merge neighboring origami. "
             "The minimum-point filter runs after joining.",
@@ -5014,14 +4970,14 @@ class PaintAnalysisApp(tk.Tk):
 
         setting_row(
             coarse_group,
-            5,
+            6,
             "Min candidate points",
             self.origami_min_points,
             "Components below this localization count are discarded during Step 1. This is the same minimum shown in the Step 4 point limits.",
         )
         setting_row(
             coarse_group,
-            6,
+            7,
             "Max candidate points",
             self.origami_max_points,
             "Maximum cropped localization count accepted in Step 2 and Step 4. This is the same maximum shown in the Step 4 point limits. Rerun Step 2 and subsequent steps after changing.",
@@ -5030,21 +4986,21 @@ class PaintAnalysisApp(tk.Tk):
             coarse_group,
             text="Template-guided detection checks the calibrated bright-fiducial geometry. Each connected density cluster supplies at most one candidate for alignment. Click a labeled footprint in the preview to inspect its localizations. Without a template, density detection joins bright bins using Signal gap. Run Step 1 again after changing detection inputs.",
             wraplength=245,
-        ).grid(row=7, column=0, columnspan=2, sticky="w", pady=(5, 0))
+        ).grid(row=8, column=0, columnspan=2, sticky="w", pady=(5, 0))
         self.origami_run_candidates_button = ttk.Button(
             coarse_group,
             text="Run Step 1 · Inspect Candidates",
             command=self._run_origami_candidate_stage,
         )
         self.origami_run_candidates_button.grid(
-            row=8, column=0, columnspan=2, sticky="ew", pady=(7, 0)
+            row=0, column=0, columnspan=2, sticky="ew", pady=(0, 7)
         )
         step_progress(coarse_group, 9, 1)
         mirror_detection = ttk.Checkbutton(
             coarse_group, text="Mirror fiducial vertically (top ↔ bottom)",
             variable=self.origami_mirror_template_y, command=self._on_origami_template_mirror_changed,
         )
-        mirror_detection.grid(row=10, column=0, columnspan=2, sticky="w", pady=(5, 0))
+        mirror_detection.grid(row=11, column=0, columnspan=2, sticky="w", pady=(5, 0))
         WidgetTooltip(mirror_detection, "Shared with Step 2. Reflects the fiducial and barcode geometry vertically; C12 remains on the left. Rerun Steps 1–4 after changing.")
 
         self.origami_shared_alignment_template_name.trace_add(
@@ -7232,29 +7188,36 @@ class PaintAnalysisApp(tk.Tk):
     def _refresh_active_map_density(self) -> None:
         self.density_refresh_after_id = None
         tab_index = self.active_notebook_tab
+        frame_display = self.map_frame_artists.get(tab_index)
         raw_image = self.map_density_images.get(tab_index)
         pair = self._axis_canvas_for_tab(tab_index)
-        if raw_image is None or pair is None:
+        if pair is None or (raw_image is None and frame_display is None):
             return
         axis, canvas = pair
         if not axis.images:
             return
-        display_image, limits = self._scale_map_density(raw_image)
-        axis.images[0].set_data(display_image)
-        if tab_index == RAW_MAP_TAB:
-            colorbar = self.raw_map_colorbar
-            units = "locs/render px"
-        elif tab_index == CORRECTED_MAP_TAB:
-            colorbar = self.map_colorbar
-            units = "locs/render px"
-        elif tab_index == LINKED_MAP_TAB:
-            colorbar = self.linked_map_colorbar
-            units = "events/render px"
+        if frame_display is not None:
+            artist, density, colors = frame_display
+            brightness, limits = self._scale_map_density(density)
+            artist.set_data(frame_display_rgb(colors, brightness))
+            # The colorbar continues to describe acquisition frames, not brightness.
         else:
-            colorbar = self.filtered_map_colorbar
-            units = "locs/render px"
-        if colorbar is not None:
-            colorbar.set_label(f"density contrast ({limits[0]:.3g}-{limits[1]:.3g} {units})")
+            display_image, limits = self._scale_map_density(raw_image)
+            axis.images[0].set_data(display_image)
+            if tab_index == RAW_MAP_TAB:
+                colorbar = self.raw_map_colorbar
+                units = "locs/render px"
+            elif tab_index == CORRECTED_MAP_TAB:
+                colorbar = self.map_colorbar
+                units = "locs/render px"
+            elif tab_index == LINKED_MAP_TAB:
+                colorbar = self.linked_map_colorbar
+                units = "events/render px"
+            else:
+                colorbar = self.filtered_map_colorbar
+                units = "locs/render px"
+            if colorbar is not None:
+                colorbar.set_label(f"density contrast ({limits[0]:.3g}-{limits[1]:.3g} {units})")
         canvas.draw_idle()
         if bool(self.auto_density_contrast.get()):
             self.status.set(
@@ -7559,7 +7522,7 @@ class PaintAnalysisApp(tk.Tk):
         min_blur_width = float(self.min_blur_width.get())
         color_mode = self.map_color_mode.get()
         frame_cmap = self.frame_colormap.get()
-        use_frames = color_mode == "Frame" and target_kind in {"raw_map", "map_only"}
+        use_frames = color_mode == "Frame" and target_kind in {"raw_map", "map_only", "link_map"}
         self.dynamic_render_running = True
         self.dynamic_render_pending = False
         self.status.set(
@@ -8439,6 +8402,8 @@ class PaintAnalysisApp(tk.Tk):
             self.show_raw_map()
         elif self.corrected_locs is not None and tab == CORRECTED_MAP_TAB:
             self.show_current_map()
+        elif self.linked_locs is not None and tab == LINKED_MAP_TAB:
+            self.color_by_links()
 
     def show_current_map(self, manual_pixel_override: bool = True) -> None:
         if self.corrected_locs is None:
@@ -8454,8 +8419,7 @@ class PaintAnalysisApp(tk.Tk):
         )
         color_mode = self.map_color_mode.get()
         frame_cmap = self.frame_colormap.get()
-        estimate = (self._estimate_render_shape(self.render_viewport_nm, render_px_nm)
-                    if color_mode == "Density" else None)
+        estimate = self._estimate_render_shape(self.render_viewport_nm, render_px_nm)
         if estimate is not None:
             width_px, height_px, total_px = estimate
             if total_px > MAX_RENDER_PIXELS:
@@ -8489,8 +8453,7 @@ class PaintAnalysisApp(tk.Tk):
         )
         color_mode = self.map_color_mode.get()
         frame_cmap = self.frame_colormap.get()
-        estimate = (self._estimate_render_shape(self.raw_render_viewport_nm, render_px_nm)
-                    if color_mode == "Density" else None)
+        estimate = self._estimate_render_shape(self.raw_render_viewport_nm, render_px_nm)
         if estimate is not None:
             width_px, height_px, total_px = estimate
             if total_px > MAX_RENDER_PIXELS:
@@ -8619,6 +8582,7 @@ class PaintAnalysisApp(tk.Tk):
                 self.selector = None
             self._remove_map_colorbar()
             self._remove_roi_patch()
+            self.map_frame_artists.pop(CORRECTED_MAP_TAB, None)
             self.map_axis.clear()
             self.map_axis.set_title("Rendering...")
             self.map_axis.set_xlabel("x position (nm)")
@@ -8638,6 +8602,7 @@ class PaintAnalysisApp(tk.Tk):
                 self.raw_selector = None
             self._remove_raw_map_colorbar()
             self._remove_raw_roi_highlight()
+            self.map_frame_artists.pop(RAW_MAP_TAB, None)
             self.raw_map_axis.clear()
             self.raw_map_axis.set_title("Rendering raw uncorrected map...")
             self.raw_map_axis.set_xlabel("x position (nm)")
@@ -8698,8 +8663,22 @@ class PaintAnalysisApp(tk.Tk):
             self.render_viewport_nm,
             allow_dynamic=False,
         )
+        estimate = self._estimate_render_shape(self.render_viewport_nm, render_px_nm)
+        if estimate is not None and estimate[2] > MAX_RENDER_PIXELS:
+            width_px, height_px, total_px = estimate
+            self.status.set("Linked render skipped: requested image is too large.")
+            messagebox.showwarning(
+                "Render too large",
+                f"Requested linked render is {width_px:,} x {height_px:,} pixels "
+                f"({total_px / 1_000_000:.1f} MP).\n\n"
+                "Zoom into a smaller region or increase Render pixel (nm).",
+            )
+            return
+        color_mode = self.map_color_mode.get()
+        frame_cmap = self.frame_colormap.get()
         self.status.set(f"Rendering linked map at {render_px_nm:.3g} nm/pixel from cached collapsed linked events...")
-        self._run_worker(lambda: self._link_color_worker(render_px_nm))
+        self._run_worker(lambda: self._link_color_worker(
+            render_px_nm, color_mode=color_mode, frame_colormap=frame_cmap))
 
     def plot_temporal_metric(self) -> None:
         if self.corrected_locs is None:
@@ -12695,18 +12674,21 @@ class PaintAnalysisApp(tk.Tk):
             "link_scope": self.linking_scope.get(),
         }
 
-    def _link_color_worker(self, disp_px_size_nm: float | None = None) -> tuple[str, Any]:
+    def _link_color_worker(self, disp_px_size_nm: float | None = None,
+                           *, color_mode="Density", frame_colormap="turbo") -> tuple[str, Any]:
         assert self.loaded is not None
         assert self.linked_locs is not None
         linked_locs = self.linked_locs
         self._worker_status(f"Rendering linked map from cached {len(linked_locs):,} collapsed events...")
-        map_result = render_picasso_map(
+        renderer = render_frame_map if color_mode == "Frame" else render_picasso_map
+        map_result = renderer(
             linked_locs,
             self.loaded.info,
             float(disp_px_size_nm if disp_px_size_nm is not None else self.render_disp_px_nm.get()),
             self.render_blur_method.get(),
             float(self.min_blur_width.get()),
             self.render_viewport_nm,
+            **({"colormap": frame_colormap} if color_mode == "Frame" else {}),
         )
         map_result["linked_count"] = int(len(linked_locs))
         map_result["source_count"] = int(self.linked_source_count)
@@ -13454,6 +13436,7 @@ class PaintAnalysisApp(tk.Tk):
             self.raw_selector.disconnect_events()
             self.raw_selector = None
         self.map_density_images.clear()
+        self.map_frame_artists.clear()
         if self.density_refresh_after_id is not None:
             try:
                 self.after_cancel(self.density_refresh_after_id)
@@ -13582,9 +13565,13 @@ class PaintAnalysisApp(tk.Tk):
             self._remove_raw_roi_highlight()
             self.raw_map_axis.clear()
             self.raw_map_color_mode = result.get("color_mode", "Density")
+            self.map_frame_artists.pop(RAW_MAP_TAB, None)
             if frame_mode:
                 self.map_density_images.pop(RAW_MAP_TAB, None)
-                im = draw_frame_map(self.raw_map_axis, result)
+                density = result["image"]
+                brightness, _ = self._scale_map_density(density)
+                im = draw_frame_map(self.raw_map_axis, result, brightness)
+                self.map_frame_artists[RAW_MAP_TAB] = (im, density, result["frame_rgb"])
                 colorbar_label = "Acquisition frame (early → late)"
             else:
                 image = np.asarray(result["image"], dtype=float)
@@ -13634,9 +13621,13 @@ class PaintAnalysisApp(tk.Tk):
         try:
             self._remove_map_colorbar()
             self.map_axis.clear()
+            self.map_frame_artists.pop(CORRECTED_MAP_TAB, None)
             if frame_mode:
                 self.map_density_images.pop(CORRECTED_MAP_TAB, None)
-                im = draw_frame_map(self.map_axis, result)
+                density = result["image"]
+                brightness, _ = self._scale_map_density(density)
+                im = draw_frame_map(self.map_axis, result, brightness)
+                self.map_frame_artists[CORRECTED_MAP_TAB] = (im, density, result["frame_rgb"])
                 colorbar_label = "Acquisition frame (early → late)"
             else:
                 image = np.asarray(result["image"], dtype=float)
@@ -14261,7 +14252,11 @@ class PaintAnalysisApp(tk.Tk):
         self.origami_candidate_bar.grid()
         self.origami_sidebar.configure(height=800 if stacked else 1)
         if self.origami_sidebar.winfo_manager() == 'grid':
-            self.origami_sidebar.grid_configure(row=0, column=0, columnspan=2 if stacked else 1)
+            # Source uses a short, horizontally stretched form. Restore vertical
+            # stretching too, or the fixed-height sidebar collapses to one pixel
+            # when source loading switches to Identify in a wide workspace.
+            self.origami_sidebar.grid_configure(row=0, column=0, columnspan=2 if stacked else 1,
+                                                sticky="nsew")
         self.origami_plot_area.grid_configure(row=1 if stacked else 0,
                                              column=0 if stacked else 1, columnspan=2 if stacked else 1)
         self._resize_scrollable_origami_plot()
@@ -19203,23 +19198,37 @@ class PaintAnalysisApp(tk.Tk):
     def _plot_link_map(self, result: dict[str, Any]) -> None:
         if self.loaded is None or result.get("source_path") != self.loaded.path:
             return
+        frame_mode = result.get("color_mode") == "Frame"
+        if result.get("color_mode", "Density") != self.map_color_mode.get():
+            return
+        if frame_mode and result["frame_colormap"] != self.frame_colormap.get():
+            return
         self.current_values = None
         self.suspend_map_limit_sync = True
         try:
             self._remove_linked_map_colorbar()
             self.linked_map_axis.clear()
+            self.map_frame_artists.pop(LINKED_MAP_TAB, None)
             image = np.asarray(result["image"], dtype=float)
-            self.map_density_images[LINKED_MAP_TAB] = image
             display_image, density_limits = self._scale_map_density(image)
-            im = self.linked_map_axis.imshow(display_image, extent=result["extent"], origin="lower", cmap="magma", interpolation="nearest", aspect="equal", vmin=0.0, vmax=1.0)
+            if frame_mode:
+                self.map_density_images.pop(LINKED_MAP_TAB, None)
+                im = draw_frame_map(self.linked_map_axis, result, display_image)
+                self.map_frame_artists[LINKED_MAP_TAB] = (im, image, result["frame_rgb"])
+                colorbar_label = "Event start frame (early → late)"
+            else:
+                self.map_density_images[LINKED_MAP_TAB] = image
+                im = self.linked_map_axis.imshow(display_image, extent=result["extent"], origin="lower", cmap="magma", interpolation="nearest", aspect="equal", vmin=0.0, vmax=1.0)
+                colorbar_label = f"density contrast ({density_limits[0]:.3g}-{density_limits[1]:.3g} events/render px)"
             self.linked_map_colorbar = self._add_fixed_colorbar(
                 self.linked_map_figure,
                 im,
-                f"density contrast ({density_limits[0]:.3g}-{density_limits[1]:.3g} events/render px)",
+                colorbar_label,
             )
             source_label = str(result.get("source_label", "corrected"))
             subtitle = self.correction_label if source_label == "corrected" else "Raw localization coordinates"
-            self.linked_map_axis.set_title(f"Linked-event render map ({source_label})\n{subtitle}")
+            title = "Linked events colored by start frame" if frame_mode else "Linked-event render map"
+            self.linked_map_axis.set_title(f"{title} ({source_label})\n{subtitle}")
             self.linked_map_axis.set_xlabel("x position (nm)")
             self.linked_map_axis.set_ylabel("y position (nm)")
             self.linked_map_axis.grid(False)
@@ -19237,6 +19246,7 @@ class PaintAnalysisApp(tk.Tk):
         self.status.set(
             f"Rendered {result['linked_count']:,} collapsed linked events from {result['source_count']:,} {source_label} "
             f"{roi_text} localizations at {float(result['disp_px_size_nm']):.3g} nm/pixel. "
+            f"{'Colors show event start frames. ' if frame_mode else ''}"
             f"Density limits {density_limits[0]:.4g}-{density_limits[1]:.4g}."
         )
 

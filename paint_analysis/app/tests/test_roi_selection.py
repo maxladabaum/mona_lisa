@@ -20,7 +20,7 @@ class RoiSelectionTests(unittest.TestCase):
             loaded=SimpleNamespace(path=Path('locs.csv')),
             map_color_mode=SimpleNamespace(get=lambda: "Density"),
             raw_map_axis=axis, raw_map_canvas=canvas, raw_map_figure=figure,
-            map_density_images={}, raw_selector=None, roi_nm=None,
+            map_density_images={}, map_frame_artists={}, raw_selector=None, roi_nm=None,
             raw_roi_patch=None, roi_patch=None, linked_roi_patch=None,
             filtered_roi_patch=None, map_axis=Figure().add_subplot(111),
             linked_map_axis=Figure().add_subplot(111),

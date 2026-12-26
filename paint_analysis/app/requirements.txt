@@ -1,4 +1,5 @@
 numpy>=1.24
+numba>=0.57
 h5py>=3.9
 matplotlib>=3.7
 PyYAML>=6.0

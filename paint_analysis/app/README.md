@@ -705,22 +705,39 @@ dynamic zoom rendering remains enabled; the next zoom or pan resumes automatic
 sizing. The toolbar Home button restores the full acquisition field, even after
 a viewport-only rerender.
 
-To inspect motion over the acquisition, set **Render Settings → Raw/corrected
-color by → Frame**. The active raw or corrected map refreshes immediately;
+To inspect motion over the acquisition, set **Render Settings → Map color by →
+Frame**. The active raw, corrected, or linked map refreshes immediately;
 the corresponding Render button also applies the selection. Each localization
-is drawn as a point colored by its original `frame` value, with an acquisition
+contributes its original `frame` color to the rendered image, with an acquisition
 frame colorbar. **Frame colormap** offers turbo (default), viridis, plasma,
 cividis, and coolwarm. Frame colors use the full localization table's minimum
 and maximum finite frame numbers and stay fixed during zooming and panning.
-No frames are averaged together, and no localizations are subsampled. Points
-can cover one another where they overlap; zoom in to inspect individual sites.
-Large full-field point displays can be slower than density maps.
+Frame and Density use the same render-pixel grid, viewport, blur, and minimum
+blur width. Every visible localization contributes; overlapping colors blend
+according to their spatial kernel weights. Colors are assigned before blending,
+so overlapping early and late frames are not recolored as an intermediate frame.
+The spatial raster is prepared in the render worker and cached for fast redraws,
+ROI interaction, and contrast changes. The first render may take extra time to
+compile the color-accumulation kernels.
 
 Frame mode supports ROI selection and the plot toolbar's image export. The raw
 map's cyan localization preview is suppressed so it does not cover frame colors;
-the ROI rectangle remains visible. Density contrast, render pixel size, and blur
-do not affect frame-colored points. Linked and filtered maps retain their density
-display. Select **Density** to return to the usual Picasso rendering. This is a
+the ROI rectangle remains visible. Auto density, the density multiplier, and
+manual density limits adjust image brightness against the black background using
+the same blurred density image as Density mode. With the same data and settings,
+the automatic contrast limits match between modes. Frame display luminance also
+follows Density mode's magma brightness curve, so early/late frame hues and mixed
+colors do not dim equally dense structures. Frame colors are adjusted toward
+black or white in linear RGB; bright highlights become paler to reach the target
+brightness without clipping color channels. Empty background remains black.
+This display adjustment applies to Raw, Corrected, and Linked views; it leaves
+the underlying densities and frame-color mixtures unchanged. The acquisition-frame
+colorbar stays fixed as brightness changes. As in Density mode, `smooth` blurs by one
+render pixel and ignores minimum blur; `gaussian`, `gaussian_iso`, and `convolve`
+use minimum blur in camera-pixel units. Linked maps use each collapsed event's
+start frame for color and one contribution per event for density. Their frame
+scale covers the complete linked-event table and stays fixed while zooming.
+Filtered maps retain their density display. Select **Density** to return to the usual Picasso rendering. This is a
 display option only: it does not change localization coordinates or drift correction.
 
 `Min density` and `Max density` define which localization density per rendered
@@ -771,7 +788,7 @@ is replotted.
 Linking has its own settings panel. `Exposure`, `Link radius`, and `Max gap` control event linking after drift correction and ROI selection.
 
 - `Run Linking Analysis` plots a 2x2 summary of event length, event length in ms, localizations per event, and photons per event.
-- `Color By Links` draws corrected ROI localizations on the map tab, with multi-localization linked events colored by event ID and single localizations shown in gray.
+- `Render Linked Map` renders the cached collapsed events on the Linked tab using the chosen raw or corrected coordinates and linking scope. `Map color by` selects event density or event-start-frame colors. Render pixel size, all blur modes, minimum blur, automatic/manual density contrast, and the density multiplier work in both modes. ROI selection, dynamic zoom, and toolbar image export are supported; changing color mode or frame colormap refreshes the active Linked view.
 
 ## Origami Overlay And Site Occupancy
 
@@ -945,6 +962,11 @@ visible feature participates in correlation. Image resolution is not itself a
 physical calibration. Custom
 templates use extra thumbnail canvas so off-center signal, including an L whose
 localization median lies near its elbow, is not cropped before pose fitting.
+
+After **Load Source Data**, Classification switches to **2 Identify**. The
+**Run Step 1 · Inspect Candidates** button is at the top of **1 · Coarse candidate
+detection**; the detection settings are directly below it. If the sidebar is
+hidden in Plot Only mode, use **Show Controls** to restore it.
 
 The Identify workflow has five ordered checkpoints. Step 1 contains all detection inputs:
 load a calibrated shared fiducial image with **Load Detection Template**, review

@@ -10,6 +10,8 @@ from matplotlib.figure import Figure
 
 from frame_rendering import draw_frame_map, render_frame_map
 from paint_analysis_gui import PaintAnalysisApp, RAW_MAP_TAB, CORRECTED_MAP_TAB
+from test_density_contrast import FakeVariable
+from test_frame_brightness import assert_density_luminance, luminance
 
 
 INFO = [{"Pixelsize": 10., "Width": 100, "Height": 100}]
@@ -20,7 +22,7 @@ def variable(value):
 
 
 def render(locs, viewport=None):
-    return render_frame_map(locs, INFO, 1., "smooth", 1., viewport)
+    return render_frame_map(locs, INFO, 1., "none", 1., viewport)
 
 
 def test_zoom_keeps_global_frame_colors_and_individual_coincident_points():
@@ -38,9 +40,9 @@ def test_zoom_keeps_global_frame_colors_and_individual_coincident_points():
     canvas = FigureCanvasAgg(figure)
     points = draw_frame_map(figure.subplots(), zoom)
     canvas.draw()
-    np.testing.assert_array_equal(points.get_array(), [0, 100, 200])
-    assert len(points.get_offsets()) == 3
-    assert not np.array_equal(points.get_facecolors()[0], points.get_facecolors()[1])
+    expected = (points.cmap(points.norm(0))[:3] + np.array(points.cmap(points.norm(100))[:3])) / 2
+    np.testing.assert_allclose(zoom["frame_rgb"][10, 10], expected, rtol=1.e-6)
+    np.testing.assert_allclose(zoom["frame_rgb"][20, 20], points.cmap(.2)[:3], rtol=1.e-6)
     assert points.norm(200) == .2
 
 
@@ -134,19 +136,26 @@ def test_plot_switches_modes_keeps_roi_and_exports_frame_colors(tmp_path, raw):
         raw_selector=None, selector=None, raw_map_colorbar=None, map_colorbar=None,
         raw_roi_patch=None, roi_patch=None, linked_roi_patch=None, filtered_roi_patch=None,
         raw_roi_highlight=None, roi_nm=(5., 25., 5., 25.), map_density_images={},
+        map_frame_artists={},
+        auto_density_contrast=FakeVariable(True), auto_density_multiplier=FakeVariable(2.),
+        render_min_density=FakeVariable(999.), render_max_density=FakeVariable(1000.),
         correction_label="Test correction", notebook=Mock(), status=Mock(),
-        _apply_shared_map_limits=Mock(), _scale_map_density=lambda im: (im, (0., 1.)),
+        _apply_shared_map_limits=Mock(),
     )
     for name in ("_remove_raw_map_colorbar", "_remove_map_colorbar", "_remove_raw_roi_highlight",
                  "_remove_roi_patch", "_draw_roi_patch", "_center_map_axis", "_add_fixed_colorbar",
-                 "_enable_raw_roi_selector", "_enable_roi_selector"):
+                 "_enable_raw_roi_selector", "_enable_roi_selector", "_scale_map_density"):
         setattr(app, name, MethodType(getattr(PaintAnalysisApp, name), app))
     app._highlight_raw_roi_locs = Mock()
     plot = PaintAnalysisApp._plot_raw_map if raw else PaintAnalysisApp._plot_map
     result = render(pd.DataFrame({"x": [1., 2.], "y": [1., 2.], "frame": [0, 100]}))
     result["source_path"] = app.loaded.path
     plot(app, result)
-    assert axis.collections[0].get_array().tolist() == [0, 100]
+    assert len(axis.images) == 1
+    assert axis.images[0].get_clim() == (0, 100)
+    assert_density_luminance(axis.images[0].get_array()[10, 10], np.asarray(.5))
+    assert app.render_min_density.get() == 0.
+    assert app.render_max_density.get() == 2.
     assert len(axis.patches) > 0
     assert "frame" in axis.get_title()
     colorbar = app.raw_map_colorbar if raw else app.map_colorbar
@@ -159,9 +168,99 @@ def test_plot_switches_modes_keeps_roi_and_exports_frame_colors(tmp_path, raw):
     plot(app, density)
     assert not axis.collections
     assert (RAW_MAP_TAB if raw else CORRECTED_MAP_TAB) in app.map_density_images
+    assert not app.map_frame_artists
+    app.active_notebook_tab = RAW_MAP_TAB if raw else CORRECTED_MAP_TAB
+    app._axis_canvas_for_tab = lambda tab: (axis, canvas)
+    PaintAnalysisApp._refresh_active_map_density(app)
+    np.testing.assert_allclose(axis.images[0].get_array(), .5)
     app.map_color_mode = variable("Frame")
     plot(app, result)
     assert (RAW_MAP_TAB if raw else CORRECTED_MAP_TAB) not in app.map_density_images
     # A completed density request from before the mode change cannot overwrite it.
     plot(app, density)
-    assert len(axis.collections) == 1
+    assert len(axis.images) == 1
+    assert axis.images[0].get_clim() == (0, 100)
+    clear = (PaintAnalysisApp._clear_raw_map_before_render if raw
+             else PaintAnalysisApp._clear_map_before_render)
+    clear(app)
+    assert not app.map_frame_artists
+    assert not axis.collections
+
+
+def test_frame_density_uses_render_pixel_grid_and_matches_viewport_edges():
+    locs = pd.DataFrame({"x": [0., .01, .02, .1, 100.],
+                         "y": [0., .01, .02, .1, 100.], "frame": [0, 1, 2, 3, 4]})
+    fine = render(locs)
+    assert fine["image"].shape == (1000, 1000)
+    assert fine["image"][0, 0] == 2
+    assert fine["image"][1, 1] == 1
+    assert fine["n_rendered"] == 3
+    coarse = render_frame_map(locs, INFO, 1000., "none", 0.)
+    np.testing.assert_array_equal(coarse["image"], [[3]])
+    np.testing.assert_allclose(coarse["frame_points"], fine["frame_points"])
+
+
+@pytest.mark.parametrize("raw", [True, False])
+@pytest.mark.parametrize("empty", [True, False])
+def test_frame_auto_density_refresh_changes_brightness_and_preserves_frame_legend(raw, empty):
+    locs = pd.DataFrame({"x": [1., 1., 2.], "y": [1., 1., 2.], "frame": [0, 50, 100]})
+    result = render(locs, (500., 600., 500., 600.) if empty else None)
+    figure = Figure()
+    canvas = FigureCanvasAgg(figure)
+    axis = figure.subplots()
+    tab = RAW_MAP_TAB if raw else CORRECTED_MAP_TAB
+    app = SimpleNamespace(
+        active_notebook_tab=tab, map_density_images={},
+        auto_density_contrast=FakeVariable(True), auto_density_multiplier=FakeVariable(1.),
+        render_min_density=FakeVariable(999.), render_max_density=FakeVariable(1000.),
+        status=Mock(), _axis_canvas_for_tab=lambda index: (axis, canvas),
+    )
+    app._scale_map_density = MethodType(PaintAnalysisApp._scale_map_density, app)
+    density, colors = result["image"], result["frame_rgb"]
+    opacity, _ = app._scale_map_density(density)
+    artist = draw_frame_map(axis, result, opacity)
+    app.map_frame_artists = {tab: (artist, density, colors)}
+    colorbar = figure.colorbar(artist, ax=axis, label="Acquisition frame (early → late)")
+    canvas.draw()
+    original_colors = artist.get_array().copy()
+    original_limits = artist.get_clim()
+    original_max = app.render_max_density.get()
+    app.auto_density_multiplier.set(2.)
+    PaintAnalysisApp._refresh_active_map_density(app)
+    assert app.render_max_density.get() == original_max * 2
+
+    np.testing.assert_array_equal(result["frame_rgb"], colors)
+    assert artist.get_clim() == original_limits
+    assert colorbar.ax.get_ylabel() == "Acquisition frame (early → late)"
+    if not empty:
+        assert_density_luminance(artist.get_array(), np.clip(density / (original_max * 2), 0, 1))
+        assert np.any(luminance(artist.get_array()) < luminance(original_colors))
+    # Manual limits use the same counts, and switching back restores auto limits.
+    app.auto_density_contrast.set(False)
+    app.render_min_density.set(1.)
+    app.render_max_density.set(3.)
+    PaintAnalysisApp._refresh_active_map_density(app)
+    if not empty:
+        assert_density_luminance(artist.get_array()[10, 10], np.asarray(.5))
+        np.testing.assert_array_equal(artist.get_array()[20, 20], [0, 0, 0])
+    app.auto_density_contrast.set(True)
+    PaintAnalysisApp._refresh_active_map_density(app)
+    assert app.render_min_density.get() == 0.
+    assert app.render_max_density.get() == original_max * 2
+
+
+@pytest.mark.parametrize("raw", [True, False])
+def test_frame_mode_obeys_same_render_size_guard_as_density(raw):
+    app = SimpleNamespace(
+        loaded=object(), corrected_locs=object(), raw_map_axis=object(), map_axis=object(),
+        map_color_mode=variable("Frame"), frame_colormap=variable("viridis"),
+        _cancel_dynamic_render_for_manual_request=Mock(),
+        _shared_map_viewport_nm=Mock(return_value=(0., 10000., 0., 10000.)),
+        _render_pixel_nm_for_request=Mock(return_value=1.),
+        _estimate_render_shape=Mock(return_value=(10000, 10000, 100_000_000)),
+        _run_worker=Mock(), status=Mock(),
+    )
+    with patch("paint_analysis_gui.messagebox.showwarning") as warning:
+        (PaintAnalysisApp.show_raw_map if raw else PaintAnalysisApp.show_current_map)(app)
+    warning.assert_called_once()
+    app._run_worker.assert_not_called()
