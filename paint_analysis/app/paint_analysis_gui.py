@@ -65,6 +65,7 @@ from matplotlib.widgets import RectangleSelector
 
 from source_selection import select_source_roi, source_points_nm, CHUNK_ROWS
 from roi_preview import roi_preview, ROI_PREVIEW_LIMIT
+from temporal_preparation import prepare_temporal_localizations
 from analysis_session import save_analysis_session, load_analysis_session
 from tile_checkpoint import TileCheckpoint, checkpoint_lock, load_checkpoint_run, validate_checkpoint_run, check_system_disk_headroom
 import classification_compute as compute
@@ -2392,7 +2393,8 @@ def build_drift_metadata(loaded, settings, label, drift, *, record_time=True):
                     source_file=str(loaded.path), pixel_size_nm=float(loaded.info[0]["Pixelsize"]),
                     frame_count=int(loaded.info[0]["Frames"]), correction_label=str(label),
                     settings=deepcopy(settings), source_roi_nm=roi_file_viewport_nm(loaded),
-                    estimation_scope="filtered localizations" if settings.get("estimation_selection") else
+                    estimation_scope="raw ROI localizations" if settings.get("estimation_roi_nm") else
+                                     "filtered localizations" if settings.get("estimation_selection") else
                                      "imported drift file" if settings.get("method") == "file" else "all loaded localizations")
     if record_time:
         metadata["applied_at_utc"] = datetime.now(timezone.utc).isoformat()
@@ -2669,6 +2671,39 @@ def robust_precision_display_range(values: np.ndarray) -> tuple[float, float] | 
     if not np.isfinite(x_max) or x_max <= x_min:
         return None
     return x_min, x_max
+
+
+def prepare_histogram_plot(values, mode, bin_size, progress_callback, *, chunk_rows=500_000):
+    """Compute bins and statistics off the UI thread, counting values in chunks."""
+    if values.size == 0:
+        return None
+    progress_callback(65., "Choosing histogram bins…")
+    plot_values = values
+    precision_range = None
+    if mode in {"precision_radial_nm", "lpx_nm", "lpy_nm"}:
+        precision_range = robust_precision_display_range(values)
+        if precision_range is not None:
+            left, right = precision_range
+            plot_values = values[(values >= left) & (values <= right)]
+            if plot_values.size == 0:
+                plot_values = values
+                precision_range = None
+    custom_bins = fixed_width_histogram_bins(plot_values, bin_size) if bin_size is not None else None
+    bins = custom_bins if custom_bins is not None else automatic_histogram_bins(plot_values)
+    histogram_range = precision_range if custom_bins is None and int(bins) > 1 else None
+    edges = np.histogram_bin_edges(plot_values, bins=bins, range=histogram_range)
+    counts = np.zeros(len(edges) - 1, dtype=np.int64)
+    progress_callback(70., f"Counting histogram values: 0/{plot_values.size:,}")
+    for start in range(0, plot_values.size, chunk_rows):
+        stop = min(start + chunk_rows, plot_values.size)
+        counts += np.histogram(plot_values[start:stop], bins=edges)[0]
+        progress_callback(70. + 25. * stop / plot_values.size,
+                          f"Counting histogram values: {stop:,}/{plot_values.size:,}")
+    progress_callback(95., "Calculating histogram limits and summary statistics…")
+    xlim, ylim = histogram_axis_limits_for_values(plot_values, counts, edges, mode)
+    stat_values = plot_values if precision_range is not None else values
+    return dict(counts=counts, edges=edges, xlim=xlim, ylim=ylim,
+                median=float(np.median(stat_values)), mean=float(np.mean(stat_values)), bin_size=bin_size)
 
 
 def robust_precision_axis_limits(values: np.ndarray) -> tuple[float, float] | None:
@@ -3020,19 +3055,28 @@ def apply_filtered_drift_correction(
     selected_index: pd.Index,
     settings: dict[str, Any],
     progress_callback: Any | None = None,
+    *,
+    selection_name: str = "filtered",
 ) -> tuple[pd.DataFrame, pd.DataFrame, str]:
     """Estimate from selected raw rows, then correct the complete raw table."""
     method = settings["method"]
     if method not in {"rcc", "aim"}:
         raise ValueError("Choose RCC or AIM to estimate drift from filtered localizations.")
     if len(selected_index) == 0:
-        raise ValueError("No localizations passed the histogram filters. Widen the filters and apply them again.")
-    if not locs.index.is_unique or not selected_index.is_unique or not selected_index.isin(locs.index).all():
+        raise ValueError("No localizations in the raw ROI. Select a larger ROI." if selection_name == "ROI" else
+                         "No localizations passed the histogram filters. Widen the filters and apply them again.")
+    if (not locs.index.is_unique or not selected_index.is_unique
+            or (locs.index.get_indexer(selected_index) < 0).any()):
         raise ValueError("The filtered selection no longer matches the source. Apply Histogram Filters again.")
     # Index identity maps the displayed corrected selection back to raw rows.
     # Never estimate from already corrected coordinates or linked event centers.
     estimation_columns = [name for name in ("frame", "x", "y", "z", "lpx", "lpy") if name in locs]
-    selected = locs.loc[selected_index, estimation_columns].copy()
+    # Select rows one column at a time: a two-axis .loc can first copy all
+    # coordinate columns of a multi-gigabyte acquisition before taking the ROI.
+    selected = pd.DataFrame({
+        name: locs[name].loc[selected_index].to_numpy(copy=True)
+        for name in estimation_columns
+    }, index=selected_index, copy=False)
     frames = int(info[0]["Frames"])
     segmentation = int(settings["segmentation"])
     if segmentation <= 0 or frames / segmentation < 4:
@@ -3044,9 +3088,11 @@ def apply_filtered_drift_correction(
         raise ValueError("Filtered localization frames are outside the acquisition frame range.")
     counts, _ = np.histogram(frame_values[frame_values < bounds[-1]], bins=bounds)
     if np.any(counts == 0):
+        selection_help = ("ROI leaves empty drift time segments. Select a larger ROI"
+                          if selection_name == "ROI" else
+                          "filtered selection leaves empty drift time segments. Widen the histogram filters or frame range")
         raise ValueError(
-            "The filtered selection leaves empty drift time segments. Widen the histogram filters or "
-            "frame range, or increase segmentation while keeping at least four segments."
+            f"The {selection_help}, or increase segmentation while keeping at least four segments."
         )
     first_frame = 0
     if method == "aim":
@@ -3071,9 +3117,34 @@ def apply_filtered_drift_correction(
         if progress_callback is not None:
             progress_callback(f"Frames before {first_frame} use the first estimated AIM drift value.")
     if progress_callback is not None:
-        progress_callback("Applying the filtered drift estimate to all original localizations...")
-    corrected = apply_drift_trace(locs, drift)
-    return corrected, drift, f"{label}; estimated from {len(selected_index):,}/{len(locs):,} filtered localizations"
+        progress_callback(f"Applying the {selection_name} drift estimate to all original localizations...")
+    corrected = apply_drift_trace(locs, drift, progress_callback=progress_callback)
+    return corrected, drift, f"{label}; estimated from {len(selected_index):,}/{len(locs):,} {selection_name} localizations"
+
+
+def roi_drift_selection(
+    locs: pd.DataFrame, roi_nm: tuple[float, float, float, float], pixelsize_nm: float,
+    *, chunk_rows: int = 500_000, progress_callback: Any | None = None,
+) -> pd.Index:
+    """Select raw row identities with bounded masks and no acquisition-table copy."""
+    if len(roi_nm) != 4 or not np.isfinite(roi_nm).all():
+        raise ValueError("Select a finite rectangular ROI before estimating drift.")
+    if not np.isfinite(pixelsize_nm) or pixelsize_nm <= 0 or chunk_rows <= 0:
+        raise ValueError("Pixel size and selection chunk size must be positive.")
+    x0, x1 = sorted(np.asarray(roi_nm[:2]) / pixelsize_nm)
+    y0, y1 = sorted(np.asarray(roi_nm[2:]) / pixelsize_nm)
+    if x0 == x1 or y0 == y1:
+        raise ValueError("The ROI must have positive width and height.")
+    selected = []
+    for start in range(0, len(locs), chunk_rows):
+        stop = min(start + chunk_rows, len(locs))
+        x = locs["x"].iloc[start:stop].to_numpy(copy=False)
+        y = locs["y"].iloc[start:stop].to_numpy(copy=False)
+        mask = (x >= x0) & (x <= x1) & (y >= y0) & (y <= y1)
+        selected.append(locs.index[start:stop][mask])
+        if progress_callback is not None:
+            progress_callback(f"Selecting raw ROI for AIM: {100 * stop / len(locs):.0f}% complete.")
+    return locs.index[:0].append(selected)
 
 
 def render_fast_density_map(
@@ -3961,6 +4032,9 @@ class PaintAnalysisApp(tk.Tk):
         self.hist_filter_scope = tk.StringVar(value="ROI localizations")
         self.filtered_map_source = tk.StringVar(value="Corrected map")
         self.hist_bin_size = tk.StringVar(value="")
+        self.hist_progress_text = tk.StringVar(value="Ready to plot")
+        self.hist_running = False
+        self.hist_request_id = 0
         self.hist_frame_start = tk.StringVar(value="")
         self.hist_frame_end = tk.StringVar(value="")
         self.temporal_mode = tk.StringVar(value="precision_radial_nm")
@@ -3971,6 +4045,8 @@ class PaintAnalysisApp(tk.Tk):
         self.temporal_window_frames = tk.IntVar(value=100)
         self.temporal_step_frames = tk.IntVar(value=100)
         self.temporal_stat = tk.StringVar(value="mean")
+        self.temporal_progress_text = tk.StringVar(value="Ready to plot")
+        self.temporal_running = False
         self.temporal_annotation_frame = tk.StringVar(value="")
         self.temporal_annotation_label = tk.StringVar(value="")
         self.temporal_annotations: list[TemporalVLineAnnotation] = []
@@ -4314,6 +4390,14 @@ class PaintAnalysisApp(tk.Tk):
                       "Uses original coordinates and applies the drift to all localizations. "
                       "Choose Raw map or Corrected map when applying histogram filters.")
         ttk.Button(drift_box, text="Save Drift CSV…", command=self.save_drift_file).grid(row=11, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        roi_aim_button = ttk.Button(
+            drift_box, text="AIM from ROI → Whole Image",
+            command=lambda: self.apply_correction(use_roi=True),
+        )
+        roi_aim_button.grid(row=12, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        WidgetTooltip(roi_aim_button,
+                      "Run AIM on raw localizations inside the selected rectangle, using the current segmentation "
+                      "and AIM settings, then apply that drift to the whole image. No ROI file needs to be saved.")
 
         render_box = ttk.LabelFrame(sidebar, text="Render Settings", padding=10)
         render_box.grid(row=5, column=0, sticky="ew", pady=(0, 10))
@@ -4564,18 +4648,21 @@ class PaintAnalysisApp(tk.Tk):
 
         histogram_buttons = ttk.Frame(hist_controls)
         histogram_buttons.grid(row=3, column=0, sticky="ew")
-        plot_hist_button = ttk.Button(histogram_buttons, text="Plot Histogram", command=self.plot_roi_histogram)
+        self.hist_plot_button = ttk.Button(histogram_buttons, text="Plot Histogram", command=self.plot_roi_histogram)
         apply_filters_button = ttk.Button(histogram_buttons, text="Apply Histogram Filters", command=self.apply_histogram_filters_to_maps)
         export_hist_button = ttk.Button(histogram_buttons, text="Export Current CSV", command=self.export_csv)
         self._bind_responsive_grid(
             histogram_buttons,
-            [plot_hist_button, apply_filters_button, export_hist_button],
+            [self.hist_plot_button, apply_filters_button, export_hist_button],
             170,
             3,
         )
-        ttk.Label(hist_controls, textvariable=self.filter_bounds_label).grid(row=4, column=0, sticky="ew", pady=(6, 0))
+        self.hist_progress_bar = ttk.Progressbar(hist_controls, maximum=100, mode="determinate")
+        self.hist_progress_bar.grid(row=4, column=0, sticky="ew", pady=(8, 0))
+        ttk.Label(hist_controls, textvariable=self.hist_progress_text).grid(row=5, column=0, sticky="w", pady=(2, 0))
+        ttk.Label(hist_controls, textvariable=self.filter_bounds_label).grid(row=6, column=0, sticky="ew", pady=(6, 0))
         self.active_filters_frame = ttk.LabelFrame(hist_controls, text="Active Histogram Filters", padding=8)
-        self.active_filters_frame.grid(row=5, column=0, sticky="ew", pady=(8, 0))
+        self.active_filters_frame.grid(row=7, column=0, sticky="ew", pady=(8, 0))
         self.active_filters_frame.columnconfigure(0, weight=1)
         self._refresh_filter_list()
 
@@ -4654,23 +4741,34 @@ class PaintAnalysisApp(tk.Tk):
                 temporal_stat_field,
             ],
             180,
-            2,
+            6,
+            honor_requested_width=True,
         )
 
         temporal_actions = ttk.Frame(temporal_controls)
         temporal_actions.grid(row=1, column=0, sticky="ew", pady=(4, 0))
         use_roi_check = ttk.Checkbutton(temporal_actions, text="Use selected ROI", variable=self.temporal_use_roi)
         use_linked_check = ttk.Checkbutton(temporal_actions, text="Use linked events", variable=self.temporal_use_linked)
-        temporal_plot_button = ttk.Button(temporal_actions, text="Plot Temporal Metric", command=self.plot_temporal_metric)
+        self.temporal_plot_button = ttk.Button(temporal_actions, text="Plot Temporal Metric", command=self.plot_temporal_metric)
+        self.temporal_annotations_button = ttk.Button(
+            temporal_actions, text="Show annotations", command=self._toggle_temporal_annotations)
         self._bind_responsive_grid(
             temporal_actions,
-            [use_roi_check, use_linked_check, temporal_plot_button],
+            [use_roi_check, use_linked_check, self.temporal_plot_button, self.temporal_annotations_button],
             170,
-            3,
+            4,
         )
 
+        self.temporal_progress_bar = ttk.Progressbar(temporal_controls, maximum=100, mode="determinate")
+        self.temporal_progress_bar.grid(row=2, column=0, sticky="ew", pady=(8, 0))
+        ttk.Label(temporal_controls, textvariable=self.temporal_progress_text).grid(
+            row=3, column=0, sticky="w", pady=(2, 0))
+
         annotation_box = ttk.LabelFrame(temporal_controls, text="Vertical frame annotations", padding=8)
-        annotation_box.grid(row=2, column=0, sticky="ew", pady=(8, 0))
+        self.temporal_annotation_panel = annotation_box
+        self.temporal_annotations_expanded = False
+        annotation_box.grid(row=4, column=0, sticky="ew", pady=(8, 0))
+        annotation_box.grid_remove()
         annotation_box.columnconfigure(3, weight=1)
         ttk.Label(annotation_box, text="Frame").grid(row=0, column=0, sticky="w")
         annotation_frame_entry = ttk.Entry(
@@ -4715,13 +4813,19 @@ class PaintAnalysisApp(tk.Tk):
             "<<TreeviewSelect>>", lambda _event: self._load_selected_temporal_annotation()
         )
 
-        self.temporal_figure = Figure(figsize=(7, 5), dpi=100)
+        # Keep the chart readable even when annotations are expanded in a
+        # short window. Only the plot viewport scrolls; controls stay available.
+        from scrollable_plot import ScrollablePlot
+        self.temporal_plot_scroll = ScrollablePlot(temporal_tab)
+        self.temporal_plot_scroll.grid(row=1, column=0, sticky="nsew")
+        self.temporal_plot_scroll.set_minimum(1, 360)
+        self.temporal_figure = Figure(figsize=(7, 5), dpi=100, layout="constrained")
         self.temporal_axis = self.temporal_figure.add_subplot(111)
         self.temporal_axis.set_title("No temporal metric plotted")
         self.temporal_axis.set_xlabel("Frame")
         self.temporal_axis.set_ylabel("Metric")
-        self.temporal_canvas = FigureCanvasTkAgg(self.temporal_figure, master=temporal_tab)
-        self.temporal_canvas.get_tk_widget().grid(row=1, column=0, sticky="nsew")
+        self.temporal_canvas = FigureCanvasTkAgg(self.temporal_figure, master=self.temporal_plot_scroll.viewport)
+        self.temporal_plot_scroll.attach(self.temporal_canvas.get_tk_widget())
         temporal_toolbar_frame = ttk.Frame(temporal_tab)
         temporal_toolbar_frame.grid(row=2, column=0, sticky="ew")
         NavigationToolbar2Tk(self.temporal_canvas, temporal_toolbar_frame)
@@ -7285,17 +7389,22 @@ class PaintAnalysisApp(tk.Tk):
             return left is None and right is None
         return all(abs(float(a) - float(b)) <= 1e-9 for a, b in zip(left, right))
 
-    def _cached_linked_events_for_scope(self, use_roi: bool, pixelsize: float) -> tuple[pd.DataFrame | None, str | None]:
+    def _cached_linked_events_for_scope(self, use_roi: bool, pixelsize: float, *,
+                                       selection_callback=None) -> tuple[pd.DataFrame | None, str | None]:
         if self.linked_locs is None or self.linked_params != self._current_linked_params():
             return None, None
         if use_roi and self.roi_nm is not None:
             if self.linked_roi_nm is None:
-                return roi_locs(self.linked_locs, self.roi_nm, pixelsize), "cached full-image linked events filtered to selected ROI"
+                selected = (selection_callback(self.linked_locs, self.roi_nm) if selection_callback else
+                            roi_locs(self.linked_locs, self.roi_nm, pixelsize))
+                return selected, "cached full-image linked events filtered to selected ROI"
             if self._same_roi(self.linked_roi_nm, self.roi_nm):
-                return self.linked_locs.copy(), "cached selected-ROI linked events"
+                selected = selection_callback(self.linked_locs, None) if selection_callback else self.linked_locs.copy()
+                return selected, "cached selected-ROI linked events"
             return None, None
         if self.linked_roi_nm is None:
-            return self.linked_locs.copy(), "cached full-image linked events"
+            selected = selection_callback(self.linked_locs, None) if selection_callback else self.linked_locs.copy()
+            return selected, "cached full-image linked events"
         return None, None
 
     def _defer_map_limit_sync(self, event: Any, source_axis: Any) -> None:
@@ -8352,7 +8461,7 @@ class PaintAnalysisApp(tk.Tk):
         self.drift_toolbar.update()
         self.drift_canvas.draw_idle()
 
-    def apply_correction(self, *, use_filtered: bool = False) -> None:
+    def apply_correction(self, *, use_filtered: bool = False, use_roi: bool = False) -> None:
         if (self.__dict__.get("active_worker_count", 0)
                 or self.__dict__.get("analysis_io_busy", False)):
             self.status.set("Wait for the current operation to finish before applying drift correction.")
@@ -8362,6 +8471,13 @@ class PaintAnalysisApp(tk.Tk):
             return
         selected_index = None
         selection_context = None
+        estimation_roi_nm = None
+        if use_roi:
+            if self.roi_nm is None:
+                messagebox.showinfo("Select ROI", "Drag a rectangle on the raw map before running AIM from ROI.")
+                return
+            estimation_roi_nm = tuple(self.roi_nm)
+            self.drift_method.set("aim")
         if use_filtered:
             if self.drift_method.get() not in {"rcc", "aim"}:
                 messagebox.showinfo("Choose a drift method", "Choose RCC or AIM to estimate drift from filtered localizations.")
@@ -8385,11 +8501,16 @@ class PaintAnalysisApp(tk.Tk):
         loaded = self.loaded
         settings = self._current_drift_cache_settings()
         drift_file_path = self.drift_file_path
-        self.roi_nm = None
-        self._remove_roi_patch()
-        self._remove_raw_roi_highlight()
-        self._update_roi_label()
-        self.status.set("Applying drift correction...")
+        if use_roi:
+            settings.update(method="aim", drift_file=None, estimation_roi_nm=estimation_roi_nm)
+            drift_file_path = None
+        else:
+            self.roi_nm = None
+            self._remove_roi_patch()
+            self._remove_raw_roi_highlight()
+            self._update_roi_label()
+        self.status.set("Estimating AIM from the raw ROI, then correcting the whole image..."
+                        if use_roi else "Applying drift correction...")
         self._run_worker(lambda: self._correction_worker(
             loaded=loaded, cache_settings=settings, drift_file_path=drift_file_path,
             selected_index=selected_index, selection_context=selection_context,
@@ -8615,16 +8736,41 @@ class PaintAnalysisApp(tk.Tk):
         gc.collect()
 
     def plot_roi_histogram(self) -> None:
+        if self.__dict__.get("hist_running", False):
+            self.status.set("Histogram is still running; see progress in the Histogram tab.")
+            return
         if self.corrected_locs is None:
             messagebox.showinfo("No corrected map", "Render a corrected localization map first.")
             return
         try:
-            self._custom_hist_bin_size()
+            bin_size = self._custom_hist_bin_size()
         except ValueError as exc:
             messagebox.showerror("Invalid bin size", str(exc))
             return
         self.status.set("Generating ROI histogram from corrected localizations...")
-        self._run_worker(self._histogram_worker)
+        self.hist_request_id += 1
+        params = dict(request_id=self.hist_request_id, mode=self.hist_mode.get(), bin_size=bin_size)
+        self.hist_running = True
+        self.hist_plot_button.state(["disabled"])
+        self._update_hist_progress(self.hist_request_id, 0., "Preparing localizations…")
+        self._run_worker(lambda: self._histogram_task(params))
+
+    def _update_hist_progress(self, request_id, percent, message, *, finished=False) -> None:
+        if request_id != self.hist_request_id:
+            return
+        self.hist_progress_bar.configure(value=max(0., min(100., float(percent or 0.))))
+        self.hist_progress_text.set(message if percent is None else f"{percent:.0f}% — {message}")
+        if finished:
+            self.hist_running = False
+            self.hist_plot_button.state(["!disabled"])
+
+    def _histogram_task(self, params):
+        try:
+            return self._histogram_worker(params)
+        except Exception as exc:
+            self.worker_queue.put(("hist_progress", dict(request_id=params["request_id"], percent=None,
+                                                        message=f"Histogram stopped: {exc}", finished=True)))
+            raise
 
     def apply_histogram_filters_to_maps(self) -> None:
         if self.corrected_locs is None:
@@ -8681,12 +8827,14 @@ class PaintAnalysisApp(tk.Tk):
             render_px_nm, color_mode=color_mode, frame_colormap=frame_cmap))
 
     def plot_temporal_metric(self) -> None:
+        if self.__dict__.get("temporal_running", False):
+            self.status.set("Temporal plot is still running; see progress in the Temporal tab.")
+            return
         if self.corrected_locs is None:
             messagebox.showinfo("No corrected map", "Apply drift correction first.")
             return
-        self.temporal_request_id += 1
         params = {
-            "request_id": self.temporal_request_id,
+            "request_id": self.temporal_request_id + 1,
             "mode": self.temporal_mode.get(),
             "use_roi": bool(self.temporal_use_roi.get()),
             "use_linked": bool(self.temporal_use_linked.get()),
@@ -8696,8 +8844,50 @@ class PaintAnalysisApp(tk.Tk):
             "step": int(self.temporal_step_frames.get()),
             "stat": self.temporal_stat.get(),
         }
+        self.temporal_request_id = params["request_id"]
+        self.temporal_running = True
+        self.temporal_plot_button.state(["disabled"])
+        self._update_temporal_progress(params["request_id"], 0., "Preparing localizations…")
         self.status.set(f"Generating temporal metric plot for {params['mode']}...")
-        self._run_worker(lambda: self._temporal_metric_worker(params))
+        self._run_worker(lambda: self._temporal_plot_task(params))
+
+    def _update_temporal_progress(self, request_id, percent, message, *, finished=False) -> None:
+        """Update widgets only on the UI thread, ignoring superseded requests."""
+        if request_id != self.temporal_request_id:
+            return
+        mode = "indeterminate" if percent is None and not finished else "determinate"
+        if mode != self.__dict__.get("_temporal_progress_mode"):
+            self.temporal_progress_bar.stop()
+            self.temporal_progress_bar.configure(mode=mode)
+            self._temporal_progress_mode = mode
+            if mode == "indeterminate":
+                self.temporal_progress_bar.start()
+        if mode == "determinate":
+            self.temporal_progress_bar.configure(value=max(0., min(100., float(percent or 0.))))
+        self.temporal_progress_text.set(message if percent is None else f"{percent:.0f}% — {message}")
+        if finished:
+            self.temporal_running = False
+            self.temporal_plot_button.state(["!disabled"])
+
+    def _temporal_plot_task(self, params):
+        try:
+            return self._temporal_metric_worker(params)
+        except Exception as exc:
+            self.worker_queue.put(("temporal_progress", {
+                "request_id": params["request_id"], "percent": None,
+                "message": f"Plot stopped: {exc}", "finished": True,
+            }))
+            raise
+
+    def _toggle_temporal_annotations(self) -> None:
+        self.temporal_annotations_expanded = not self.temporal_annotations_expanded
+        if self.temporal_annotations_expanded:
+            self.temporal_annotation_panel.grid()
+        else:
+            self.temporal_annotation_panel.grid_remove()
+        self.temporal_annotations_button.configure(
+            text="Hide annotations" if self.temporal_annotations_expanded else "Show annotations")
+        self.temporal_canvas.draw_idle()
 
     def add_temporal_annotation(self) -> None:
         try:
@@ -12081,9 +12271,17 @@ class PaintAnalysisApp(tk.Tk):
         selection_context: dict[str, Any] | None = None,
     ) -> tuple[str, Any]:
         cache_settings = dict(cache_settings)
+        estimation_roi_nm = cache_settings.get("estimation_roi_nm")
+        if estimation_roi_nm is not None:
+            selected_index = roi_drift_selection(
+                loaded.locs, estimation_roi_nm, float(loaded.info[0]["Pixelsize"]),
+                progress_callback=self._worker_status,
+            )
+            selection_context = {"map_source": "Raw map", "roi_nm": list(estimation_roi_nm)}
         if selected_index is not None:
             corrected_locs, drift, label = apply_filtered_drift_correction(
                 loaded.locs, loaded.info, selected_index, cache_settings, self._worker_status,
+                selection_name="ROI" if estimation_roi_nm is not None else "filtered",
             )
             # Row positions identify the exact applied subset, including ROI,
             # frame range and coordinate-dependent gates from the earlier map.
@@ -12143,15 +12341,22 @@ class PaintAnalysisApp(tk.Tk):
         map_result["source_path"] = self.loaded.path
         return "raw_map", map_result
 
-    def _histogram_worker(self) -> tuple[str, Any]:
+    def _histogram_worker(self, params) -> tuple[str, Any]:
         assert self.loaded is not None
         assert self.corrected_locs is not None
         pixelsize = float(self.loaded.info[0]["Pixelsize"])
-        mode = self.hist_mode.get()
+        mode = params["mode"]
+
+        def report(percent, message):
+            self.worker_queue.put(("hist_progress", dict(request_id=params["request_id"],
+                                                         percent=percent, message=message)))
+
+        report(0., "Preparing localizations…")
         if mode in {"event_length_frames", "event_length_ms", "event_locs", "event_photons"}:
-            selected = self._histogram_linked_event_locs()
+            selected = self._histogram_linked_event_locs(progress_callback=report)
         else:
-            selected = self._histogram_scope_locs()
+            selected = self._histogram_scope_locs(progress_callback=report)
+        report(40., f"Calculating {mode.replace('_', ' ')} for {len(selected):,} localizations…")
         if mode == "frame_gap":
             values = frame_gap_values(selected)
             indices = []
@@ -12166,16 +12371,28 @@ class PaintAnalysisApp(tk.Tk):
                 float(self.link_radius_nm.get()),
                 int(self.max_gap_frames.get()),
             )
-            finite_mask = np.isfinite(series.to_numpy(dtype=float))
-            values = series.to_numpy(dtype=float)[finite_mask]
-            indices = list(series.index[finite_mask])
+            report(55., "Selecting finite metric values…")
+            array = series.to_numpy(dtype=float)
+            value_parts, index_parts = [], []
+            for start in range(0, len(series), 500_000):
+                stop = min(start + 500_000, len(series))
+                finite_mask = np.isfinite(array[start:stop])
+                value_parts.append(array[start:stop][finite_mask])
+                index_parts.append(series.index[start:stop][finite_mask])
+                report(55. + 10. * stop / len(series), f"Selecting finite values: {stop:,}/{len(series):,} rows")
+            values = np.concatenate(value_parts) if value_parts else np.asarray([], dtype=float)
+            indices = series.index[:0].append(index_parts)
             occupied_count = 0
         roi_text = self._histogram_scope_text()
         if mode == "frame_gap":
             title = f"{xlabel}\n{roi_text}, {occupied_count:,} occupied frames, {values.size:,} frame gaps"
         else:
             title = f"{xlabel}\n{roi_text}, {len(selected):,} corrected localizations"
+        plot_data = prepare_histogram_plot(values, mode, params["bin_size"], report)
+        report(99., "Drawing histogram…")
         return "hist", {
+            "request_id": params["request_id"],
+            "plot_data": plot_data,
             "values": values,
             "indices": indices,
             "mode": mode,
@@ -12188,6 +12405,13 @@ class PaintAnalysisApp(tk.Tk):
     def _temporal_metric_worker(self, params: dict[str, Any]) -> tuple[str, Any]:
         assert self.loaded is not None
         assert self.corrected_locs is not None
+
+        def report(percent, message):
+            self.worker_queue.put(("temporal_progress", {
+                "request_id": params["request_id"], "percent": percent, "message": message,
+            }))
+
+        report(0., "Preparing localizations…")
         pixelsize = float(self.loaded.info[0]["Pixelsize"])
         mode = str(params["mode"])
         stat = str(params["stat"])
@@ -12197,39 +12421,51 @@ class PaintAnalysisApp(tk.Tk):
         frame_end = str(params["frame_end"])
         use_linked = bool(params.get("use_linked", False))
         use_roi = bool(params["use_roi"]) and self.roi_nm is not None
-        base_locs = self._link_source_locs() if use_linked else self.corrected_locs.copy()
-        if use_roi:
-            selected = roi_locs(base_locs, self.roi_nm, pixelsize)
-            scope = "selected ROI"
-        else:
-            selected = base_locs.copy()
-            scope = f"full {self._link_source_label()} image" if use_linked else "full corrected image"
-        unlinked_selected = selected.copy()
+        start, end = self._parse_frame_range(frame_start, frame_end)
+        # Temporal computations only read these tables. Avoid copying the full
+        # acquisition repeatedly before the first visible progress update.
+        base_locs = (self.loaded.locs if use_linked and self.linking_source.get() == "Raw map"
+                     else self.corrected_locs)
+        prep_span = 10. if use_linked else 20.
+        selected = prepare_temporal_localizations(
+            base_locs, self.roi_nm if use_roi else None, pixelsize, start, end,
+            lambda percent, message: report(prep_span * percent / 100.,
+                                            f"Preparation {percent:.0f}%: {message}"),
+        )
+        scope = ("selected ROI" if use_roi else
+                 f"full {self._link_source_label()} image" if use_linked else "full corrected image")
+        unlinked_selected = selected
         if use_linked:
-            cached, cache_scope = self._cached_linked_events_for_scope(use_roi, pixelsize)
+            cached, cache_scope = self._cached_linked_events_for_scope(
+                use_roi, pixelsize, selection_callback=lambda locs, roi: prepare_temporal_localizations(
+                    locs, roi, pixelsize, start, end,
+                    lambda percent, message: report(10. + .1 * percent,
+                                                    f"Cached event preparation {percent:.0f}%: {message}"),
+                ),
+            )
             if cached is not None:
                 selected = cached
                 self._worker_status(f"Temporal metric plot: using {cache_scope}.")
             else:
-                selected = self._filter_locs_by_frame_range(selected, frame_start, frame_end)
                 self._worker_status(f"Temporal metric plot: linked-event cache unavailable; rebuilding linked events from {self._link_source_label()} localizations for this plot.")
+                report(20., "Preparing linked events…")
                 selected = linked_events_dataframe(
                     selected,
                     float(self.exposure_ms.get()),
                     pixelsize,
                     float(self.link_radius_nm.get()),
                     int(self.max_gap_frames.get()),
-                    progress_callback=lambda processed, total: self._worker_status(
-                        f"Temporal metric plot: {min(45.0, 45.0 * processed / max(1, total)):.1f}% overall (building linked events)."
+                    progress_callback=lambda processed, total: report(
+                        20. + min(25.0, 25.0 * processed / max(1, total)),
+                        f"Building linked events: {processed:,}/{total:,}",
                     ),
                 )
             scope = f"linked events, {scope}"
-        selected = self._filter_locs_by_frame_range(selected, frame_start, frame_end)
-        unlinked_selected = self._filter_locs_by_frame_range(unlinked_selected, frame_start, frame_end)
         frame_text = self._frame_range_text(frame_start, frame_end)
         if frame_text:
             scope = f"{scope}, {frame_text}"
         if selected.empty:
+            report(99., "Preparing empty plot…")
             return "temporal", {"request_id": params["request_id"], "mode": mode, "frames": np.asarray([]), "values": np.asarray([]), "counts": np.asarray([]), "xlabel": "Frame", "ylabel": mode, "title": f"No localizations in {scope}"}
 
         primary = self._temporal_series_for_locs(
@@ -12239,9 +12475,10 @@ class PaintAnalysisApp(tk.Tk):
             window,
             step,
             pixelsize,
-            progress_start=45.0 if use_linked else 0.0,
-            progress_span=45.0 if use_linked else 100.0,
+            progress_start=45.0 if use_linked else 20.0,
+            progress_span=45.0 if use_linked else 79.0,
             progress_label="linked events" if use_linked else "windows",
+            progress_callback=report,
         )
         comparison = None
         if use_linked and not unlinked_selected.empty:
@@ -12256,8 +12493,9 @@ class PaintAnalysisApp(tk.Tk):
                 start_frame=int(primary["start_frame"]),
                 end_frame=int(primary["end_frame"]),
                 progress_start=90.0,
-                progress_span=10.0,
+                progress_span=9.0,
                 progress_label="unlinked comparison",
+                progress_callback=report,
             )
         centers = list(primary["frames"])
         values = list(primary["values"])
@@ -12267,7 +12505,7 @@ class PaintAnalysisApp(tk.Tk):
         ylabel = str(primary["ylabel"])
         stat_label = "IQR mean" if stat == "IQR mean" else stat.title()
         title = f"{stat_label} {ylabel} vs frame\n{scope}, window={window} frames, step={step} frames"
-        self._worker_status("Temporal metric plot: 100.0% overall (done).")
+        report(99., "Drawing temporal plot…")
         return "temporal", {
             "request_id": params["request_id"],
             "mode": mode,
@@ -12296,7 +12534,10 @@ class PaintAnalysisApp(tk.Tk):
         progress_start: float = 0.0,
         progress_span: float = 100.0,
         progress_label: str = "windows",
+        progress_callback: Callable[[float | None, str], None] | None = None,
     ) -> dict[str, Any]:
+        if progress_callback is not None:
+            progress_callback(progress_start, f"Sorting frames for {progress_label}…")
         frames = selected["frame"].to_numpy(dtype=int)
         if start_frame is None:
             start_frame = int(np.nanmin(frames))
@@ -12304,32 +12545,37 @@ class PaintAnalysisApp(tk.Tk):
             end_frame = int(np.nanmax(frames))
         order = np.argsort(frames, kind="mergesort")
         sorted_frames = frames[order]
-        sorted_selected = selected.iloc[order]
         centers: list[float] = []
         values: list[float] = []
         q1_values: list[float] = []
         q3_values: list[float] = []
         counts: list[int] = []
         total_windows = max(1, int(math.floor((end_frame - start_frame) / step)) + 1)
+        if progress_callback is not None:
+            progress_callback(progress_start, f"Computing {progress_label}: 0/{total_windows:,} windows")
+        last_progress = time.monotonic()
         ylabel = f"Localizations per {window}-frame window"
         for window_index, left in enumerate(range(start_frame, end_frame + 1, step), start=1):
             right = left + window - 1
             left_index = int(np.searchsorted(sorted_frames, left, side="left"))
             right_index = int(np.searchsorted(sorted_frames, right, side="right"))
-            window_locs = sorted_selected.iloc[left_index:right_index]
+            window_count = right_index - left_index
             centers.append((left + right) / 2.0)
-            if window_locs.empty:
+            if window_count == 0:
                 values.append(np.nan)
                 q1_values.append(np.nan)
                 q3_values.append(np.nan)
                 counts.append(0)
             elif mode == "localizations_per_frame":
-                count_value = int(len(window_locs))
+                count_value = window_count
                 values.append(float(count_value))
                 q1_values.append(np.nan)
                 q3_values.append(np.nan)
                 counts.append(count_value)
             else:
+                # Gather only this window; sorting the whole wide table would
+                # allocate another acquisition-sized copy before calculation.
+                window_locs = selected.iloc[order[left_index:right_index]]
                 series, ylabel = localization_series_for_mode(
                     window_locs,
                     mode,
@@ -12359,9 +12605,15 @@ class PaintAnalysisApp(tk.Tk):
                     q1_values.append(float(np.quantile(finite, 0.25)))
                     q3_values.append(float(np.quantile(finite, 0.75)))
                     values.append(float(np.mean(finite)))
-            if window_index % 10 == 0 or window_index == total_windows:
+            now = time.monotonic()
+            if window_index == 1 or now - last_progress >= 0.1 or window_index == total_windows:
+                last_progress = now
                 overall = progress_start + progress_span * window_index / total_windows
-                self._worker_status(f"Temporal metric plot: {overall:5.1f}% overall ({progress_label}, {window_index}/{total_windows} windows).")
+                message = f"Computing {progress_label}: {window_index:,}/{total_windows:,} windows"
+                if progress_callback is not None:
+                    progress_callback(overall, message)
+                else:
+                    self._worker_status(f"Temporal metric plot: {overall:5.1f}% overall ({message}).")
         if mode != "localizations_per_frame" and selected.empty is False:
             ylabel = localization_series_for_mode(
                 selected.head(1),
@@ -12382,24 +12634,52 @@ class PaintAnalysisApp(tk.Tk):
             "end_frame": end_frame,
         }
 
-    def _histogram_scope_locs(self) -> pd.DataFrame:
+    def _histogram_scope_locs(self, *, progress_callback=None) -> pd.DataFrame:
         assert self.corrected_locs is not None
         assert self.loaded is not None
         scope = self.hist_filter_scope.get()
         pixelsize = float(self.loaded.info[0]["Pixelsize"])
         use_roi = scope in {"ROI localizations", "Linked events in ROI"} and self.roi_nm is not None
+        if scope in {"Linked events in ROI", "Linked events entire image"}:
+            return self._histogram_linked_event_locs(progress_callback=progress_callback)
+        if progress_callback is not None:
+            start, end = self._parse_frame_range(self.hist_frame_start.get(), self.hist_frame_end.get())
+            return prepare_temporal_localizations(
+                self.corrected_locs, self.roi_nm if use_roi else None, pixelsize, start, end,
+                lambda percent, message: progress_callback(.4 * percent, f"Preparation {percent:.0f}%: {message}"),
+            )
         selected = roi_locs(self.corrected_locs, self.roi_nm, pixelsize) if use_roi else self.corrected_locs.copy()
         selected = self._filter_locs_by_frame_range(selected, self.hist_frame_start.get(), self.hist_frame_end.get())
-        if scope in {"Linked events in ROI", "Linked events entire image"}:
-            return self._histogram_linked_event_locs()
         return selected
 
-    def _histogram_linked_event_locs(self) -> pd.DataFrame:
+    def _histogram_linked_event_locs(self, *, progress_callback=None) -> pd.DataFrame:
         assert self.corrected_locs is not None
         assert self.loaded is not None
         scope = self.hist_filter_scope.get()
         pixelsize = float(self.loaded.info[0]["Pixelsize"])
         use_roi = scope in {"ROI localizations", "Linked events in ROI"} and self.roi_nm is not None
+        if progress_callback is not None:
+            start, end = self._parse_frame_range(self.hist_frame_start.get(), self.hist_frame_end.get())
+
+            def prepare(locs, roi):
+                return prepare_temporal_localizations(
+                    locs, roi, pixelsize, start, end,
+                    lambda percent, message: progress_callback(.2 * percent, f"Preparation {percent:.0f}%: {message}"),
+                )
+
+            cached, _cache_scope = self._cached_linked_events_for_scope(use_roi, pixelsize, selection_callback=prepare)
+            if cached is not None:
+                progress_callback(40., f"Prepared {len(cached):,} cached linked events")
+                return cached
+            source = self.loaded.locs if self.linking_source.get() == "Raw map" else self.corrected_locs
+            selected = prepare(source, self.roi_nm if use_roi else None)
+            progress_callback(20., "Preparing linked events…")
+            return linked_events_dataframe(
+                selected, float(self.exposure_ms.get()), pixelsize,
+                float(self.link_radius_nm.get()), int(self.max_gap_frames.get()),
+                progress_callback=lambda processed, total: progress_callback(
+                    20. + 20. * processed / max(1, total), f"Building linked events: {processed:,}/{total:,}"),
+            )
         cached, cache_scope = self._cached_linked_events_for_scope(use_roi, pixelsize)
         if cached is not None:
             self._worker_status(f"Histogram: using {cache_scope}.")
@@ -12765,6 +13045,10 @@ class PaintAnalysisApp(tk.Tk):
                     self.load_progress_value.set(max(0.0, min(100.0, float(percent))))
                     self.load_progress_text.set(str(message))
                     self.status.set(str(message))
+                elif kind == "temporal_progress":
+                    self._update_temporal_progress(**payload)
+                elif kind == "hist_progress":
+                    self._update_hist_progress(**payload)
                 elif kind in {"origami_identification_progress", "completed_analysis_save_progress"}:
                     percent, message = payload
                     self.origami_identification_progress.set(max(0.0, min(100.0, float(percent))))
@@ -12901,7 +13185,14 @@ class PaintAnalysisApp(tk.Tk):
                         elif result_kind == "filtered_maps":
                             self._plot_filtered_maps(result_payload)
                         elif result_kind == "hist":
-                            self._plot_histogram(result_payload)
+                            if result_payload.get("request_id") == self.hist_request_id:
+                                try:
+                                    self._plot_histogram(result_payload)
+                                except Exception:
+                                    self._update_hist_progress(self.hist_request_id, None,
+                                                               "Histogram could not be drawn.", finished=True)
+                                    raise
+                                self._update_hist_progress(self.hist_request_id, 100., self.status.get(), finished=True)
                         elif result_kind == "link_summary":
                             self.linked_locs = result_payload.get("linked_locs")
                             self.filtered_map_locs = None
@@ -12939,7 +13230,14 @@ class PaintAnalysisApp(tk.Tk):
                             self._plot_link_map(result_payload)
                         elif result_kind == "temporal":
                             if result_payload.get("request_id") == self.temporal_request_id:
-                                self._plot_temporal_metric(result_payload)
+                                try:
+                                    self._plot_temporal_metric(result_payload)
+                                except Exception:
+                                    self._update_temporal_progress(self.temporal_request_id, None,
+                                                                   "Plot could not be drawn.", finished=True)
+                                    raise
+                                self._update_temporal_progress(self.temporal_request_id, 100.,
+                                                               self.status.get(), finished=True)
                         elif result_kind == "origami_source":
                             if self.loaded is not None and result_payload.get("source_path") == self.loaded.path:
                                 self.origami_identification_generation += 1
@@ -13324,6 +13622,12 @@ class PaintAnalysisApp(tk.Tk):
         self.after(100, self._poll_worker)
 
     def _after_load(self, loaded: LoadedData, *, render_raw: bool = True) -> None:
+        self.hist_request_id = self.__dict__.get("hist_request_id", 0) + 1
+        if "hist_progress_bar" in self.__dict__:
+            self._update_hist_progress(self.hist_request_id, None, "Ready to plot", finished=True)
+        self.temporal_request_id = self.__dict__.get("temporal_request_id", 0) + 1
+        if "temporal_progress_bar" in self.__dict__:
+            self._update_temporal_progress(self.temporal_request_id, None, "Ready to plot", finished=True)
         self._source_preview_cache = None
         self.origami_image_manifest = None
         self.origami_image_manifest_path = None
@@ -13513,7 +13817,6 @@ class PaintAnalysisApp(tk.Tk):
         self.temporal_axis.set_title("No temporal metric plotted")
         self.temporal_axis.set_xlabel("Frame")
         self.temporal_axis.set_ylabel("Metric")
-        self.temporal_figure.tight_layout()
         self.temporal_canvas.draw_idle()
         self.origami_figure.clear()
         self.origami_figure.suptitle("1. Load source   2. Identify   3. Overlay")
@@ -13748,38 +14051,17 @@ class PaintAnalysisApp(tk.Tk):
             self.hist_axis.set_ylabel("Count")
             self.status.set("No finite values in the selected corrected ROI.")
         else:
-            plot_values = values
-            precision_range = None
-            if self.current_hist_mode in {"precision_radial_nm", "lpx_nm", "lpy_nm"}:
-                precision_range = robust_precision_display_range(values)
-                if precision_range is not None:
-                    left, right = precision_range
-                    plot_values = values[(values >= left) & (values <= right)]
-                    if plot_values.size == 0:
-                        plot_values = values
-                        precision_range = None
-            custom_bin_size = self._custom_hist_bin_size()
-            custom_bins = fixed_width_histogram_bins(plot_values, custom_bin_size) if custom_bin_size is not None else None
-            bins: int | np.ndarray = custom_bins if custom_bins is not None else automatic_histogram_bins(plot_values)
-            if precision_range is not None and custom_bins is None and int(bins) > 1:
-                counts, bin_edges, _patches = self.hist_axis.hist(
-                    plot_values,
-                    bins=bins,
-                    range=precision_range,
-                    color="#2563eb",
-                    edgecolor="white",
-                    linewidth=0.4,
-                )
-            else:
-                counts, bin_edges, _patches = self.hist_axis.hist(plot_values, bins=bins, color="#2563eb", edgecolor="white", linewidth=0.4)
-            xlim, ylim = histogram_axis_limits_for_values(plot_values, counts, bin_edges, self.current_hist_mode)
+            data = result["plot_data"]
+            counts, bin_edges = data["counts"], data["edges"]
+            custom_bin_size = data["bin_size"]
+            self.hist_axis.bar(bin_edges[:-1], counts, width=np.diff(bin_edges), align="edge",
+                               color="#2563eb", edgecolor="white", linewidth=0.4)
+            xlim, ylim = data["xlim"], data["ylim"]
             if xlim is not None:
                 self.hist_axis.set_xlim(*xlim)
             if ylim is not None:
                 self.hist_axis.set_ylim(*ylim)
-            stat_values = plot_values if precision_range is not None else values
-            median = float(np.median(stat_values))
-            mean = float(np.mean(stat_values))
+            median, mean = data["median"], data["mean"]
             self.hist_axis.axvline(median, color="#dc2626", linestyle="--", linewidth=1.5, label=f"median {median:.3g}")
             self.hist_axis.axvline(mean, color="#16a34a", linestyle=":", linewidth=1.8, label=f"mean {mean:.3g}")
             self.hist_axis.legend()
@@ -14056,7 +14338,6 @@ class PaintAnalysisApp(tk.Tk):
                 legend.set_in_layout(False)
             self.status.set(f"Plotted {int(np.count_nonzero(finite)):,} temporal windows for {result.get('mode', result.get('ylabel', 'metric'))}.")
         self._draw_temporal_annotations()
-        self.temporal_figure.tight_layout()
         self.temporal_canvas.draw_idle()
         self.notebook.select(TEMPORAL_TAB)
 

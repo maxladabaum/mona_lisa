@@ -659,15 +659,27 @@ map. The normal **Apply Drift Correction** button always uses all localizations.
 
 To estimate drift from a spatial crop and apply it to the full acquisition:
 
-1. Select an ROI and use **Save Raw ROI CSV**. Keep its accompanying YAML file,
-   which preserves the acquisition frame count and pixel size.
-2. Load that cropped CSV, run RCC or AIM, then click **Save Drift CSV…**.
-3. Load the original uncropped raw localizations, choose **Load Drift CSV**, select
-   the saved trace, and click **Apply Drift Correction**.
+1. Load the full localization file and select a rectangle on the raw map.
+2. Set **Segmentation**, **AIM intersect (nm)**, and **AIM ROI (nm)** as usual.
+3. Click **AIM from ROI → Whole Image** in the Drift Correction panel.
 
-Both datasets must use the same acquisition frame numbering. The drift CSV must
-cover every target frame; missing frames are rejected rather than extrapolated.
-Drift traces restored from saved analysis sessions can also be exported.
+This button automatically selects AIM, estimates drift using only raw localizations
+inside the rectangle, and applies the trace to every original localization. It
+replaces any earlier correction and ignores histogram filters. No cropped file or
+drift file needs to be saved or reopened. Selection runs in the background in
+chunks, and applying the drift also uses bounded chunks for large acquisitions.
+The full acquisition timeline is retained; choose an ROI with localizations in
+every time segment. Empty segments produce an error asking for a larger ROI or
+different segmentation. Frames before the first retained localization use the
+first estimated AIM drift value. The selected rectangle remains available for
+adjustment and rerunning.
+
+Use **Show Drift Plot** to inspect the result or **Save Drift CSV…** to export it;
+the trace metadata includes the ROI bounds and localization count. To reuse a
+saved trace on another file, use **Load Drift CSV** and **Apply Drift Correction**.
+Both datasets must use the same acquisition frame numbering, and the trace must
+cover every target frame. Drift traces restored from saved analysis sessions can
+also be exported.
 
 `Segmentation` is frames per drift segment. `RCC lattice pitch (nm)` locates the lattice
 directions in the summed Fourier spectrum and removes narrow notches at the fundamental
@@ -772,10 +784,34 @@ After selecting an ROI on the corrected map, the following plots are generated o
 
 Use `Show Corrected Map` to return to the map after viewing a histogram.
 
+**Plot Histogram** shows a loading bar with an overall percentage from the start.
+Preparation reports its own percentage and processed rows; linked-event building
+and histogram binning report completed counts. Metric calculations, bin selection,
+and summary statistics run in the background, with the current stage shown in
+the tab. The bar holds at the completed percentage during calculations that do
+not expose intermediate counts. It reaches 100% after the histogram is drawn.
+The plot button is disabled while running and becomes available again on
+completion or error.
+
 ## Temporal Metrics
 
 The `Temporal` tab plots a selected localization or linked-event metric over
-frame windows. Use `Vertical frame annotations` to enter a frame and arbitrary
+frame windows. A progress bar below **Plot Temporal Metric** shows an overall
+percentage from the start. Preparation reports its own percentage and processed
+row count as ROI/frame filtering and column copying run in chunks. Unrestricted
+plots reuse loaded data without making full-table preparation copies. During
+sorting the bar holds at the completed percentage; window calculation then
+reports the completed window count. Percentages track work, not remaining time.
+Linked-event plots also report event building and the unlinked comparison trace.
+The plot button is disabled until the plot finishes or an error occurs.
+
+Temporal settings use additional columns when the window is wide. The annotation
+editor starts collapsed; **Show annotations** opens it and **Hide annotations**
+closes the editor without removing annotations from the plot. The plot keeps a
+minimum readable height and scrolls in shorter windows, with axes and margins
+adjusting automatically as the window resizes.
+
+Use **Show annotations**, then `Vertical frame annotations` to enter a frame and arbitrary
 text such as `power 20% exposure 100ms`, then click `Add / Update`. The plot
 shows a dashed vertical line at that frame with the supplied text. Adding the
 same frame again updates its label. Select annotations in the list to edit or

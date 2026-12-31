@@ -156,7 +156,7 @@ CSV import accepts Picasso-style `frame`, `x`, and `y` and recognized headers su
 | `aim` | Picasso AIM, with intersection and ROI settings in nm. The implementation bounds trial-shift memory. |
 | `file` | Load a per-frame drift CSV and subtract its displacement. Optional z drift is applied when available in both inputs. |
 
-Use **Save Drift CSV…** to export the applied trace. To estimate drift from a crop, save a **Raw ROI CSV** with its YAML, correct that crop, export its drift, then load the original raw acquisition and apply the drift file. The frame numbering must match and the trace must cover every required frame; missing drift values are rejected.
+To estimate AIM drift from a crop, select a rectangle on the raw map and click **AIM from ROI → Whole Image**. This uses the current segmentation and AIM settings, estimates drift from raw localizations in the ROI, and applies it to the full loaded acquisition without saving or reopening a crop. Use **Save Drift CSV…** to export the applied trace if needed. Imported drift files must use matching frame numbering and cover every required frame; missing drift values are rejected.
 
 Map rendering uses Picasso. **Render pixel**, **Render blur**, and **Min blur** control rendering without rerunning drift correction. **Dynamic zoom rendering** progressively rerenders the visible viewport, down to 1 nm/render pixel. An explicit render uses the entered resolution; later zoom/pan actions resume automatic sizing. Toolbar Home restores the acquisition or saved crop bounds.
 
