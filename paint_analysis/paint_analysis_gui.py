@@ -97,6 +97,10 @@ from origami_analysis import (
     digital_group_template_evidence,
     digital_group_localization_responsibilities,
     direct_digital_group_localization_evidence,
+    digital_site_fiducial_fractions,
+    fiducial_gap_states,
+    FIDUCIAL_GAP_CLASSIFICATION_METHOD,
+    PROBABILITY_CLASSIFICATION_METHOD,
     identify_origami_regions,
     integrate_rendered_density_at_sites,
     ideal_grid_points,
@@ -139,6 +143,11 @@ DEFAULT_ORIGAMI_CONNECT_DISTANCE_NM = 20.0
 DEFAULT_ORIGAMI_MIN_SITE_PROMINENCE = 0.10
 DEFAULT_ORIGAMI_SITE_MASK_RADIUS_NM = 5.0
 DEFAULT_ORIGAMI_MIN_SITE_LOCALIZATIONS = 5
+ORIGAMI_CLASSIFICATION_METHOD_LABELS = {
+    "Probability ≥ 0.5 (original)": "probability",
+    "Fiducial largest gap (no threshold)": "fiducial_gap",
+}
+DEFAULT_ORIGAMI_CLASSIFICATION_METHOD_LABEL = "Probability ≥ 0.5 (original)"
 DEFAULT_ORIGAMI_CORRELATION_THRESHOLD = 0.30
 DEFAULT_ORIGAMI_USE_CORRELATION_GATE = True
 DEFAULT_ORIGAMI_MIN_CELL_PATTERN_CORRELATION = 0.30
@@ -879,6 +888,7 @@ def spatial_digital_pixel_params(params, picks):
             values[:, :len(keep)] = previous[:, keep]
         result[key] = values
     result.pop("classification_logical_bit_probabilities", None)
+    result.pop("digital_group_min_site_fiducial_fractions", None)
     if uncovered and getattr(picks, "aligned_regions", None) is not None:
         saved = {key: np.asarray(result[key]).copy() for key in (
             "digital_pixel_probabilities", "digital_group_localization_evidence", "digital_group_prominences")}
@@ -1399,14 +1409,32 @@ def exact_digital_template_matches(params: dict[str, Any], candidate_count: int)
         arrays.append(values)
     probabilities, evidence, prominence = arrays
     valid = np.logical_and.reduce([np.isfinite(values).all(axis=1) for values in arrays])
-    states = ((probabilities >= 0.5)
-              & (evidence >= float(params.get("min_site_localizations", 0)))
-              & (prominence >= float(params.get("min_site_evidence", 0))))
+    gates = ((evidence >= float(params.get("min_site_localizations", 0)))
+             & (prominence >= float(params.get("min_site_evidence", 0))))
     expected = np.asarray(model["active_bits"], dtype=bool)
     if expected.shape != (len(template_ids),):
         raise ValueError("Classification template must specify one ON/OFF state per digital pixel.")
     expected = expected[[template_ids.index(bit_id) for bit_id in bit_ids]]
-    matches = valid & np.all(states == expected, axis=1)
+    method = str(params.get("digital_classification_method", PROBABILITY_CLASSIFICATION_METHOD))
+    if method == FIDUCIAL_GAP_CLASSIFICATION_METHOD:
+        fractions = np.asarray(params.get("digital_group_min_site_fiducial_fractions", ()), dtype=float)
+        if candidate_count == 0 and fractions.size == 0:
+            fractions = np.empty(shape)
+        if fractions.shape != shape:
+            raise ValueError("Fiducial-relative site measurements are missing or stale. Run Step 3 again "
+                             "with a digital-pixel schema that defines fiducial (alignment) sites.")
+        split, thresholds, margins = fiducial_gap_states(fractions)
+        valid &= ~np.isnan(fractions).any(axis=1)
+        # Support/prominence gates are kept: a group failing them is OFF.
+        states = split & gates
+        matches = valid & np.all(states == expected, axis=1)
+        params["classification_fiducial_gap_thresholds"] = tuple(float(v) for v in thresholds)
+        params["classification_fiducial_gap_margins"] = tuple(float(v) for v in margins)
+    elif method == PROBABILITY_CLASSIFICATION_METHOD:
+        states = (probabilities >= 0.5) & gates
+        matches = valid & np.all(states == expected, axis=1)
+    else:
+        raise ValueError(f"Unknown digital classification method: {method!r}.")
     eligible = np.asarray(params.get("classification_lookup_eligible",
                           params.get("_alignment_accepted_mask", np.ones(candidate_count, dtype=bool))), dtype=bool)
     if eligible.shape != (candidate_count,):
@@ -4229,6 +4257,7 @@ class PaintAnalysisApp(tk.Tk):
         self.origami_min_supported_sites = tk.IntVar(value=5)
         self.origami_min_site_evidence = tk.DoubleVar(value=DEFAULT_ORIGAMI_MIN_SITE_PROMINENCE)
         self.origami_min_site_localizations = tk.DoubleVar(value=DEFAULT_ORIGAMI_MIN_SITE_LOCALIZATIONS)
+        self.origami_classification_method = tk.StringVar(value=DEFAULT_ORIGAMI_CLASSIFICATION_METHOD_LABEL)
         self.origami_min_supported_rows = tk.IntVar(value=2)
         self.origami_min_supported_columns = tk.IntVar(value=2)
         self.origami_max_site_spacing_error_nm = tk.DoubleVar(value=DEFAULT_ORIGAMI_MAX_SITE_SPACING_ERROR_NM)
@@ -5279,15 +5308,31 @@ class PaintAnalysisApp(tk.Tk):
             text="Run Step 4 · Classify Templates",
             command=lambda: self.identify_origamis(target_stage=5, display_stage=4),
         )
+        method_frame = ttk.Frame(acceptance_group)
+        method_frame.grid(row=12, column=0, columnspan=2, sticky="ew", pady=(5, 0))
+        method_frame.columnconfigure(1, weight=1)
+        method_label = ttk.Label(method_frame, text="ON/OFF method", wraplength=125, justify="left")
+        method_label.grid(row=0, column=0, sticky="w", pady=3)
+        method_box = ttk.Combobox(method_frame, textvariable=self.origami_classification_method,
+                                  state="readonly", values=tuple(ORIGAMI_CLASSIFICATION_METHOD_LABELS))
+        method_box.grid(row=0, column=1, sticky="ew", padx=(8, 0), pady=3)
+        method_help = ("Original: a group is ON when its calibrated probability is ≥ 0.5. "
+                       "Fiducial largest gap: each site is divided by the median of the same origami's fiducial "
+                       "sites, and a group counts only its dimmer site (both must be bright). The group values, "
+                       "plus anchors 0 (background) and 1 (fiducials), are split at their largest gap, so each "
+                       "origami gets its own threshold and nothing is set by hand. "
+                       "Support and prominence gates apply to both methods.")
+        WidgetTooltip(method_label, method_help)
+        WidgetTooltip(method_box, method_help)
         self.origami_run_acceptance_button.grid(
-            row=12, column=0, columnspan=2, sticky="ew", pady=(7, 0)
+            row=13, column=0, columnspan=2, sticky="ew", pady=(7, 0)
         )
-        step_progress(acceptance_group, 13, 4)
+        step_progress(acceptance_group, 14, 4)
         ttk.Label(
             acceptance_group,
             text="Digital-pixel templates require every Step 3 ON/OFF state to match exactly. Unknown patterns and patterns matching multiple templates remain unclassified, including with only one template loaded. Fit-quality gates still apply. Run Step 4 after changing templates or digital-pixel outcomes.",
             wraplength=245,
-        ).grid(row=14, column=0, columnspan=2, sticky="w", pady=(5, 0))
+        ).grid(row=15, column=0, columnspan=2, sticky="w", pady=(5, 0))
 
         ttk.Button(identify_fields, text="View Coarse Density Map", command=self._show_origami_coarse_density).grid(
             row=4, column=0, sticky="ew", pady=(8, 0)
@@ -6498,6 +6543,7 @@ class PaintAnalysisApp(tk.Tk):
                 (self.origami_min_supported_sites, 5),
                 (self.origami_min_site_evidence, DEFAULT_ORIGAMI_MIN_SITE_PROMINENCE),
                 (self.origami_min_site_localizations, DEFAULT_ORIGAMI_MIN_SITE_LOCALIZATIONS),
+                (self.origami_classification_method, DEFAULT_ORIGAMI_CLASSIFICATION_METHOD_LABEL),
                 (self.origami_min_supported_rows, 2),
                 (self.origami_min_supported_columns, 2),
                 (self.origami_max_site_spacing_error_nm, DEFAULT_ORIGAMI_MAX_SITE_SPACING_ERROR_NM),
@@ -9061,6 +9107,13 @@ class PaintAnalysisApp(tk.Tk):
             original_params = self.origami_identification_params
             indices, subset, saved = unclassified_subset(original_picks, original_params or {}, previous)
             params = saved_measurement_classification_params(subset, saved, self.origami_custom_templates)
+            # Use the ON/OFF method currently selected, not the one saved with the analysis.
+            params.update(
+                digital_classification_method=ORIGAMI_CLASSIFICATION_METHOD_LABELS.get(
+                    self.origami_classification_method.get(), PROBABILITY_CLASSIFICATION_METHOD),
+            )
+            exact_digital_template_matches(dict(params, logical_model=params['custom_templates'][0]['logical_model']),
+                                           len(subset.regions))
             for template in params['custom_templates']:
                 old = previous.get(template['name'])
                 if old and old['params']['logical_model']['active_bits'] != template['logical_model']['active_bits']:
@@ -9145,6 +9198,8 @@ class PaintAnalysisApp(tk.Tk):
                 "min_supported_sites": int(self.origami_min_supported_sites.get()),
                 "min_site_evidence": float(self.origami_min_site_evidence.get()),
                 "min_site_localizations": float(self.origami_min_site_localizations.get()),
+                "digital_classification_method": ORIGAMI_CLASSIFICATION_METHOD_LABELS.get(
+                    self.origami_classification_method.get(), PROBABILITY_CLASSIFICATION_METHOD),
                 "min_supported_rows": int(self.origami_min_supported_rows.get()),
                 "min_supported_columns": int(self.origami_min_supported_columns.get()),
                 "max_site_spacing_error_nm": float(self.origami_max_site_spacing_error_nm.get()),
@@ -9726,6 +9781,21 @@ class PaintAnalysisApp(tk.Tk):
         params["digital_pixel_probabilities"] = tuple(
             tuple(float(value) for value in row) for row in group_probability
         )
+        fiducial_cells = tuple(digital_model.get("alignment_cells", ()))
+        if fiducial_cells:
+            fractions = digital_site_fiducial_fractions(
+                picks.aligned_regions,
+                full_grid,
+                group_cells,
+                fiducial_cells,
+                assignment_radius_nm=float(params.get("site_mask_radius_nm", DEFAULT_ORIGAMI_SITE_MASK_RADIUS_NM)),
+                brightness_factors=digital_model.get("bit_brightness_factors"),
+            )
+            params["digital_group_min_site_fiducial_fractions"] = tuple(
+                tuple(float(value) for value in row) for row in fractions
+            )
+        else:
+            params.pop("digital_group_min_site_fiducial_fractions", None)
 
     @staticmethod
     def _apply_origami_acceptance_filters(
@@ -10167,7 +10237,10 @@ class PaintAnalysisApp(tk.Tk):
             if logical_model is not None:
                 exact_matches = exact_digital_template_matches(result_params, len(picks.regions))
                 scores = np.where(exact_matches, 0.0, -np.inf)
-                result["params"]["classification_method"] = "exact digital ON/OFF lookup"
+                result["params"]["classification_method"] = (
+                    "fiducial largest-gap ON/OFF lookup"
+                    if result_params.get("digital_classification_method") == FIDUCIAL_GAP_CLASSIFICATION_METHOD
+                    else "exact digital ON/OFF lookup")
             result["params"]["classification_scores"] = tuple(float(value) for value in scores)
             result["params"]["classification_crop_retained_fraction"] = tuple(
                 float(value) for value in crop_retention

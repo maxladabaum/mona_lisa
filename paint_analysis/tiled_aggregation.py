@@ -33,6 +33,8 @@ SEQUENCE_PARAMS = (
     'classification_template_probability_vectors', 'classification_raw_template_probability_vectors',
     'classification_crop_retained_fraction', 'classification_logical_bit_probabilities',
     'digital_group_localization_evidence', 'digital_group_prominences', 'digital_pixel_probabilities',
+    'digital_group_min_site_fiducial_fractions',
+    'classification_fiducial_gap_thresholds', 'classification_fiducial_gap_margins',
 )
 
 

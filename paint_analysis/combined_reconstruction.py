@@ -111,7 +111,8 @@ class CombinedAnalysisPool:
             indices = np.concatenate([block[1] for block in blocks])
             params = {key: value for key, value in prototypes[name]['params'].items()
                       if not key.startswith('classification_') and key not in
-                      ('digital_group_localization_evidence', 'digital_group_prominences', 'digital_pixel_probabilities')}
+                      ('digital_group_localization_evidence', 'digital_group_prominences', 'digital_pixel_probabilities',
+                       'digital_group_min_site_fiducial_fractions')}
             params['_combined_source_gap_nm'] = SOURCE_GAP_NM
             merged[name] = dict(params=params, picks=SimpleNamespace(rectangle_corners_nm=corners,
                 candidate_indices=indices, accepted_mask=np.ones(len(indices), bool)))

@@ -808,6 +808,99 @@ def direct_digital_group_localization_evidence(
     return evidence
 
 
+PROBABILITY_CLASSIFICATION_METHOD = "probability"
+FIDUCIAL_GAP_CLASSIFICATION_METHOD = "fiducial_gap"
+
+
+def digital_site_fiducial_fractions(
+    aligned_regions: Sequence[np.ndarray],
+    lattice_points_nm: np.ndarray,
+    digital_group_cells: Sequence[Sequence[int]],
+    fiducial_cells: Sequence[int],
+    *,
+    assignment_radius_nm: float,
+    brightness_factors: Sequence[float] | None = None,
+) -> np.ndarray:
+    """Return each group's dimmest site as a fraction of that origami's fiducials.
+
+    Every docking site is measured on its own (same Gaussian affinity and
+    radius as Step 3). A group's value is its *dimmest* member site, divided
+    by the group's schema brightness factor, so a group reads ON only when all
+    of its sites are bright. The reference is the median per-site support of
+    the same origami's fiducial sites. Rows without fiducial signal are NaN.
+    """
+    groups = [np.unique(np.asarray(cells, dtype=int)) for cells in digital_group_cells]
+    fiducials = np.unique(np.asarray(fiducial_cells, dtype=int))
+    if not groups or any(not len(cells) for cells in groups):
+        raise ValueError("Every digital group must contain at least one position.")
+    if not len(fiducials):
+        raise ValueError("Fiducial-relative classification needs the schema's alignment (fiducial) sites.")
+    factors = (np.ones(len(groups)) if brightness_factors is None
+               else np.asarray(brightness_factors, dtype=float))
+    if factors.shape != (len(groups),):
+        raise ValueError("Brightness factors must contain one value per digital group.")
+    sites = [(int(cell),) for cells in groups for cell in cells]
+    site_factors = [float(factors[index]) for index, cells in enumerate(groups) for _ in cells]
+    support = direct_digital_group_localization_evidence(
+        aligned_regions,
+        lattice_points_nm,
+        sites + [(int(cell),) for cell in fiducials],
+        assignment_radius_nm=assignment_radius_nm,
+        brightness_factors=site_factors + [1.0] * len(fiducials),
+    )
+    reference = np.median(support[:, len(sites):], axis=1)
+    usable = np.isfinite(reference) & (reference > 0)
+    fractions = np.full((len(support), len(groups)), np.nan)
+    start = 0
+    for index, cells in enumerate(groups):
+        stop = start + len(cells)
+        fractions[usable, index] = (np.min(support[usable, start:stop], axis=1)
+                                    / reference[usable])
+        start = stop
+    return fractions
+
+
+def fiducial_gap_states(fractions: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Split each origami's groups at the largest gap in its own densities.
+
+    Each row's group fractions are sorted together with two fixed anchors:
+    0 (empty background) and 1 (the fiducials). The largest gap between
+    neighbouring values is that origami's threshold; groups above it are ON.
+    The anchors guarantee a split when every group is dark (gap up to the
+    fiducials) or every group is bright (gap down from background), so no
+    user threshold is needed.
+
+    Returns (states, thresholds, margins). The threshold is the midpoint of
+    the largest gap; the margin is largest minus second-largest gap, a record
+    of how clear the split was (0 for a tie). Rows containing NaN are invalid:
+    states False, threshold and margin NaN.
+    """
+    values = np.asarray(fractions, dtype=float)
+    if values.ndim != 2:
+        raise ValueError("Fiducial fractions must be a candidates-by-groups array.")
+    count = len(values)
+    valid = ~np.isnan(values).any(axis=1)
+    states = np.zeros(values.shape, dtype=bool)
+    thresholds = np.full(count, np.nan)
+    margins = np.full(count, np.nan)
+    if not np.any(valid):
+        return states, thresholds, margins
+    kept = values[valid]
+    anchors = np.tile([0.0, 1.0], (len(kept), 1))
+    ordered = np.sort(np.hstack([kept, anchors]), axis=1)
+    gaps = np.diff(ordered, axis=1)
+    widest = np.argmax(gaps, axis=1)
+    rows = np.arange(len(kept))
+    below = ordered[rows, widest]
+    above = ordered[rows, widest + 1]
+    states[valid] = kept > below[:, None]
+    thresholds[valid] = 0.5 * (below + above)
+    largest = gaps[rows, widest]
+    gaps[rows, widest] = -np.inf
+    margins[valid] = largest - np.max(gaps, axis=1)
+    return states, thresholds, margins
+
+
 def _digital_group_responsibilities_from_trees(
     region: np.ndarray,
     group_trees: Sequence[cKDTree],
